@@ -65,6 +65,19 @@ logs/
 .pytest_cache/
 .coverage
 htmlcov/
+test_*.py
+test_*.sh
+test_*.html
+test_*.js
+test-*.py
+test-*.sh
+test-*.html
+test-*.js
+*_test.py
+*_test.sh
+diagnose_*.sh
+debug_*.py
+debug_*.sh
 
 # Misc
 .cache/
