@@ -1,0 +1,18 @@
+import Constants from 'expo-constants';
+
+// API Configuration
+export const API_CONFIG = {
+  BASE_URL: Constants.expoConfig?.extra?.apiUrl || 'http://localhost:8000',
+  TIMEOUT: 30000,
+  RETRY_ATTEMPTS: 3,
+  RETRY_DELAY: 1000,
+};
+
+export const API_ENDPOINTS = {
+  UPLOAD_IMAGE: '/api/v1/images/upload',
+  GET_ANALYTICS: '/api/v1/analytics',
+  HEALTH: '/health',
+  STATUS: '/api/v1/status',
+};
+
+export default API_CONFIG;
