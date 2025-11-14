@@ -1,6 +1,13 @@
-# Retail Shelf Intelligence MVP
+# RetailShelf Intelligence Platform
 
-A comprehensive monorepo for AI-powered retail shelf monitoring, product detection, and compliance checking.
+AI-powered retail shelf monitoring with computer vision, product detection, and real-time compliance checking.
+
+## Documentation
+
+- [Setup Guide](docs/SETUP.md) - Complete installation and setup instructions
+- [Architecture](docs/ARCHITECTURE.md) - System architecture and design
+- [Mobile App Guide](docs/MOBILE_APP.md) - Mobile app usage and features
+- [Complete Guide](docs/COMPLETE_GUIDE.md) - Comprehensive documentation
 
 ## Architecture
 
