@@ -26,11 +26,30 @@ import {
 } from '../services/storage';
 import ApiService from '../services/api';
 import UploadQueue, { QueuedUpload } from '../services/uploadQueue';
+import { useStore } from '../context/StoreContext';
+
+interface DatabaseScan {
+  scan_id: string;
+  store_id: string;
+  aisle: string;
+  category: string;
+  timestamp: string;
+  image_url: string;
+  thumbnail_url: string;
+  quality_status: string;
+  total_detections: number;
+  total_violations: number;
+  processing_status: string;
+  created_at: string;
+}
 
 function HistoryScreen() {
+  const { selectedStore } = useStore();
   const [history, setHistory] = useState<UploadHistory[]>([]);
   const [pending, setPending] = useState<PendingUpload[]>([]);
   const [queuedUploads, setQueuedUploads] = useState<QueuedUpload[]>([]);
+  const [databaseScans, setDatabaseScans] = useState<DatabaseScan[]>([]);
+  const [loadingScans, setLoadingScans] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [expandedImage, setExpandedImage] = useState<string | null>(null);
@@ -59,6 +78,34 @@ function HistoryScreen() {
     const pendingData = await getPendingUploads();
     setHistory(historyData);
     setPending(pendingData);
+
+    // Also load database scans if store is selected
+    if (selectedStore) {
+      await loadDatabaseScans();
+    }
+  };
+
+  const loadDatabaseScans = async () => {
+    if (!selectedStore) return;
+
+    try {
+      setLoadingScans(true);
+      const response = await ApiService.getScans({
+        store_id: selectedStore.id,
+        // Get scans from last 30 days
+        from: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+        to: new Date().toISOString().split('T')[0],
+      });
+
+      const scans = response.scans || [];
+      console.log('[HISTORY] Loaded database scans:', scans.length);
+      setDatabaseScans(scans);
+    } catch (error) {
+      console.error('[HISTORY] Failed to load database scans:', error);
+      // Don't show error to user, just log it
+    } finally {
+      setLoadingScans(false);
+    }
   };
 
   const onRefresh = async () => {
@@ -323,11 +370,90 @@ function HistoryScreen() {
     );
   };
 
+  const renderDatabaseScan = ({ item }: { item: DatabaseScan }) => {
+    console.log(`[HISTORY] Rendering database scan - ID: ${item.scan_id.substring(0, 10)}, Category: ${item.category}`);
+
+    const qualityColor =
+      item.quality_status === 'GOOD' ? '#10b981' :
+      item.quality_status === 'WARNING' ? '#f59e0b' :
+      item.quality_status === 'POOR' ? '#ef4444' : '#6b7280';
+
+    return (
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <View style={[styles.statusBadge, styles.statusSuccess]}>
+            <Text style={styles.statusText}>COMPLETED</Text>
+          </View>
+          {item.quality_status && (
+            <View style={[styles.statusBadge, { backgroundColor: qualityColor, marginLeft: 8 }]}>
+              <Text style={styles.statusText}>{item.quality_status}</Text>
+            </View>
+          )}
+        </View>
+
+        <View style={styles.cardBody}>
+          <View style={styles.contentRow}>
+            {item.thumbnail_url && (
+              <TouchableOpacity onPress={() => setExpandedImage(item.image_url || item.thumbnail_url)}>
+                <Image source={{ uri: item.thumbnail_url }} style={styles.thumbnail} resizeMode="cover" />
+              </TouchableOpacity>
+            )}
+            <View style={styles.infoColumn}>
+              <View style={styles.infoRow}>
+                <Text style={styles.label}>Category:</Text>
+                <Text style={styles.value}>{item.category || 'N/A'}</Text>
+              </View>
+              <View style={styles.infoRow}>
+                <Text style={styles.label}>Time:</Text>
+                <Text style={styles.value}>
+                  {format(new Date(item.timestamp), 'MMM dd, HH:mm')}
+                </Text>
+              </View>
+              <View style={styles.infoRow}>
+                <Text style={styles.label}>Scan ID:</Text>
+                <Text style={styles.value}>{item.scan_id.substring(0, 12)}...</Text>
+              </View>
+              {item.total_violations > 0 && (
+                <View style={styles.infoRow}>
+                  <Text style={styles.label}>Violations:</Text>
+                  <Text style={[styles.value, { color: '#ef4444', fontWeight: '600' }]}>
+                    {item.total_violations}
+                  </Text>
+                </View>
+              )}
+              {item.total_detections > 0 && (
+                <View style={styles.infoRow}>
+                  <Text style={styles.label}>Detections:</Text>
+                  <Text style={styles.value}>{item.total_detections}</Text>
+                </View>
+              )}
+            </View>
+          </View>
+        </View>
+      </View>
+    );
+  };
+
   // Show ALL queue items including completed ones (completed = upload history)
   const activeQueue = queuedUploads;
 
+  // Get scan IDs from queue to avoid showing duplicates from database
+  const queuedScanIds = new Set(
+    activeQueue
+      .filter(q => q.scanId)
+      .map(q => q.scanId)
+  );
+
   // Get IDs of items in queue to avoid duplicates with old history
   const queuedIds = new Set(activeQueue.map(q => q.id));
+
+  // Filter database scans to exclude those already in queue
+  const uniqueDatabaseScans = databaseScans.filter(scan => !queuedScanIds.has(scan.scan_id));
+
+  // Sort database scans by timestamp (most recent first)
+  const sortedDatabaseScans = [...uniqueDatabaseScans].sort((a, b) => {
+    return new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime();
+  });
 
   // Filter history to exclude items that are in the queue
   // Sort history by timestamp (most recent first)
@@ -336,22 +462,17 @@ function HistoryScreen() {
     .sort((a, b) => {
       const timeA = new Date(a.timestamp).getTime();
       const timeB = new Date(b.timestamp).getTime();
-      console.log(`Comparing: ${a.timestamp} (${timeA}) vs ${b.timestamp} (${timeB})`);
       return timeB - timeA; // Most recent first
     });
-
-  console.log('History order after sort:', sortedHistory.map(h => ({
-    id: h.id.substring(0, 10),
-    timestamp: h.timestamp,
-    time: new Date(h.timestamp).getTime()
-  })));
 
   console.log('[HISTORY] Render stats:', {
     queuedUploadsTotal: queuedUploads.length,
     activeQueueLength: activeQueue.length,
     historyLength: history.length,
+    databaseScansLength: databaseScans.length,
+    uniqueDatabaseScansLength: sortedDatabaseScans.length,
     pendingLength: pending.length,
-    queuedUploadsDetails: queuedUploads.map(u => ({ id: u.id.substring(0, 10), status: u.status })),
+    loadingScans,
   });
 
   // Items that need action (not completed)
@@ -439,7 +560,7 @@ function HistoryScreen() {
         </View>
       </View>
 
-      {history.length === 0 && activeQueue.length === 0 ? (
+      {history.length === 0 && activeQueue.length === 0 && databaseScans.length === 0 ? (
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyText}>No upload history yet</Text>
           <Text style={styles.emptySubtext}>
@@ -477,6 +598,18 @@ function HistoryScreen() {
                   {sortedHistory.map((item, index) => (
                     <View key={`history-${item.id}-${index}`}>
                       {renderHistoryItem({ item })}
+                    </View>
+                  ))}
+                </View>
+              )}
+              {sortedDatabaseScans.length > 0 && (
+                <View style={styles.section}>
+                  <Text style={styles.sectionTitle}>
+                    Database Scans ({sortedDatabaseScans.length})
+                  </Text>
+                  {sortedDatabaseScans.map((item, index) => (
+                    <View key={`scan-${item.scan_id}-${index}`}>
+                      {renderDatabaseScan({ item })}
                     </View>
                   ))}
                 </View>

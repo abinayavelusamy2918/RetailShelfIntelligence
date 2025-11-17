@@ -8,9 +8,18 @@ const COLORS = {
   REPRINT_LABEL: '#f59e0b'
 };
 
-export default function ActionsByTypeChart({ data, onClick }) {
-  const handleBarClick = (entry) => {
+export default function ActionsByTypeChart({ data, onClick, selectedType }) {
+  const handleBarClick = (entry, index, event) => {
     console.log('🔍 Bar clicked, entry:', entry);
+
+    // Prevent any default chart selection behavior
+    if (event) {
+      event.stopPropagation();
+      if (event.target) {
+        event.target.blur(); // Remove focus from the clicked element
+      }
+    }
+
     if (onClick && entry && entry.typeKey) {
       console.log('✅ Extracted typeKey:', entry.typeKey);
       onClick(entry.typeKey);
@@ -20,9 +29,17 @@ export default function ActionsByTypeChart({ data, onClick }) {
   };
 
   return (
-    <div style={{ width: '100%', height: 300 }}>
+    <div
+      style={{
+        width: '100%',
+        height: 300,
+        outline: 'none',
+        userSelect: 'none'
+      }}
+      onClick={(e) => e.stopPropagation()}
+    >
       <ResponsiveContainer>
-        <BarChart data={data} margin={{ top: 5, right: 30, left: 0, bottom: 5 }}>
+        <BarChart data={data} margin={{ top: 5, right: 30, left: 0, bottom: 5 }} barCategoryGap="20%">
           <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
           <XAxis
             dataKey="type"
@@ -40,7 +57,7 @@ export default function ActionsByTypeChart({ data, onClick }) {
               borderRadius: '8px',
               boxShadow: '0 4px 6px rgba(0, 0, 0, 0.1)'
             }}
-            cursor={{ fill: 'rgba(59, 130, 246, 0.1)' }}
+            cursor={false}
           />
           <Legend wrapperStyle={{ fontSize: '13px' }} />
           <Bar
@@ -49,10 +66,21 @@ export default function ActionsByTypeChart({ data, onClick }) {
             radius={[8, 8, 0, 0]}
             onClick={handleBarClick}
             style={{ cursor: onClick ? 'pointer' : 'default' }}
+            isAnimationActive={false}
           >
-            {data.map((entry, index) => (
-              <Cell key={`cell-${index}`} fill={COLORS[entry.typeKey] || '#6b7280'} />
-            ))}
+            {data.map((entry, index) => {
+              const isSelected = selectedType === entry.typeKey;
+              return (
+                <Cell
+                  key={`cell-${index}`}
+                  fill={COLORS[entry.typeKey] || '#6b7280'}
+                  fillOpacity={isSelected ? 1 : (selectedType ? 0.3 : 1)}
+                  stroke={isSelected ? '#1e40af' : 'none'}
+                  strokeWidth={isSelected ? 3 : 0}
+                  style={{ outline: 'none' }}
+                />
+              );
+            })}
           </Bar>
         </BarChart>
       </ResponsiveContainer>

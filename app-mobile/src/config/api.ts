@@ -15,8 +15,14 @@ export const API_ENDPOINTS = {
   GET_ANALYTICS: '/api/v1/analytics',
   HEALTH: '/health',
   STATUS: '/api/v1/status',
-  GET_SCANS: '/api/scans',
+  GET_SCANS: '/scans',
   GET_STORES: '/api/stores',
   GET_CATEGORIES: '/meta/store-categories',
+  // Dashboard endpoints
+  GET_ACTIONS: '/actions',
+  GET_ACTIONS_BY_DAY: '/actions/daily',
+  GET_ACTIONS_BY_TYPE: '/actions/by-type',
+  GET_COMPLIANCE: '/actions/compliance',
+  UPDATE_ACTION: '/actions',
 };
 export default API_CONFIG;

@@ -8,6 +8,12 @@ const AUTH_KEYS = {
   USER_DATA: '@user_data',
 };
 
+export interface Store {
+  id: string;
+  name: string;
+  location?: string;
+}
+
 export interface User {
   id: string;
   email: string;
@@ -21,11 +27,15 @@ interface AuthContextType {
   accessToken: string | null;
   refreshToken: string | null;
   storeId: string | null;  // Kept for backward compatibility
+  selectedStore: Store | null;
   isLoading: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   setStoreId: (id: string) => Promise<void>;  // Kept for backward compatibility
+  setSelectedStore: (store: Store | null) => void;
   isAuthenticated: boolean;
+  hasRole: (role: string | string[]) => boolean;
+  canAccessStore: (storeId: string) => boolean;
 }
 
 const StoreContext = createContext<AuthContextType | undefined>(undefined);
@@ -34,6 +44,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState<string | null>(null);
+  const [selectedStore, setSelectedStore] = useState<Store | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
@@ -51,12 +62,55 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (storedAccessToken && storedRefreshToken && storedUserData) {
         setAccessToken(storedAccessToken);
         setRefreshToken(storedRefreshToken);
-        setUser(JSON.parse(storedUserData));
+        const userData = JSON.parse(storedUserData);
+        setUser(userData);
+
+        // Auto-load stores and set default selected store
+        await loadUserStores(userData, storedAccessToken);
       }
     } catch (error) {
       console.error('Failed to load auth data:', error);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const loadUserStores = async (userData: User, token: string) => {
+    try {
+      console.log('[STORE CONTEXT] Loading stores for user:', userData.email, 'store_ids:', userData.store_ids);
+
+      // Fetch stores from API
+      const response = await fetch(`${API_CONFIG.METADATA_URL}/api/stores`, {
+        headers: {
+          'Authorization': `Bearer ${token}`,
+        },
+      });
+
+      console.log('[STORE CONTEXT] Stores API response status:', response.status);
+
+      if (response.ok) {
+        const data = await response.json();
+        const stores = data.stores || [];
+        console.log('[STORE CONTEXT] Received stores:', stores);
+
+        // Auto-select the first store the user has access to
+        if (stores.length > 0) {
+          const userStoreId = userData.store_ids?.[0];
+          console.log('[STORE CONTEXT] Looking for store ID:', userStoreId);
+
+          const defaultStore = stores.find((s: Store) => s.id === userStoreId) || stores[0];
+          console.log('[STORE CONTEXT] Auto-selected store:', defaultStore);
+
+          setSelectedStore(defaultStore);
+        } else {
+          console.warn('[STORE CONTEXT] No stores available');
+        }
+      } else {
+        const errorText = await response.text();
+        console.error('[STORE CONTEXT] Failed to fetch stores:', response.status, errorText);
+      }
+    } catch (error) {
+      console.error('[STORE CONTEXT] Error loading user stores:', error);
     }
   };
 
@@ -77,10 +131,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
       const data = await response.json();
 
-      // Clear upload queue to remove any failed uploads with stale tokens
-      await AsyncStorage.removeItem('@upload_queue');
-      console.log('[LOGIN] Cleared upload queue');
-
       // Store tokens and user data
       await Promise.all([
         AsyncStorage.setItem(AUTH_KEYS.ACCESS_TOKEN, data.access_token),
@@ -91,6 +141,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setAccessToken(data.access_token);
       setRefreshToken(data.refresh_token);
       setUser(data.user);
+
+      // Auto-load stores and set default selected store after login
+      await loadUserStores(data.user, data.access_token);
     } catch (error) {
       console.error('Login error:', error);
       throw error;
@@ -108,6 +161,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setAccessToken(null);
       setRefreshToken(null);
       setUser(null);
+      setSelectedStore(null);
     } catch (error) {
       console.error('Failed to logout:', error);
     }
@@ -117,6 +171,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const setStoreId = async (id: string) => {
     // This is now handled through the user's store_ids from login
     console.warn('setStoreId is deprecated - store access is managed through authentication');
+  };
+
+  // Role-based permission checks
+  const hasRole = (role: string | string[]): boolean => {
+    if (!user) return false;
+    const roles = Array.isArray(role) ? role : [role];
+    return roles.includes(user.role);
+  };
+
+  const canAccessStore = (storeId: string): boolean => {
+    if (!user) return false;
+    // Regional managers can access all stores
+    if (user.role === 'regional_manager') return true;
+    // Others can only access their assigned stores
+    return user.store_ids.includes(storeId);
   };
 
   const isAuthenticated = !!accessToken && !!user;
@@ -129,11 +198,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         accessToken,
         refreshToken,
         storeId,
+        selectedStore,
         isLoading,
         login,
         logout,
         setStoreId,
-        isAuthenticated
+        setSelectedStore,
+        isAuthenticated,
+        hasRole,
+        canAccessStore
       }}
     >
       {children}

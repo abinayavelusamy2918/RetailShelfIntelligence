@@ -7,24 +7,46 @@ import {
   StyleSheet,
   ScrollView,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
-import { useStore } from '../context/StoreContext';
+import { useStore, Store } from '../context/StoreContext';
 import { API_CONFIG } from '../config/api';
 import ApiService from '../services/api';
 
 function SettingsScreen() {
-  const { storeId, setStoreId, logout } = useStore();
+  const { storeId, setStoreId, logout, user, selectedStore, setSelectedStore } = useStore();
   const [tempStoreId, setTempStoreId] = useState(storeId || '');
   const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking');
+  const [stores, setStores] = useState<Store[]>([]);
+  const [loadingStores, setLoadingStores] = useState(false);
 
   useEffect(() => {
     checkApiStatus();
+    loadStores();
   }, []);
 
   const checkApiStatus = async () => {
     setApiStatus('checking');
     const isOnline = await ApiService.checkHealth();
     setApiStatus(isOnline ? 'online' : 'offline');
+  };
+
+  const loadStores = async () => {
+    try {
+      setLoadingStores(true);
+      const response = await ApiService.getStores();
+      const storeList = response.stores || [];
+      setStores(storeList);
+
+      // Auto-select first store if none selected
+      if (!selectedStore && storeList.length > 0) {
+        setSelectedStore(storeList[0]);
+      }
+    } catch (error) {
+      console.error('Failed to load stores:', error);
+    } finally {
+      setLoadingStores(false);
+    }
   };
 
   const handleSaveStoreId = async () => {
@@ -57,8 +79,66 @@ function SettingsScreen() {
 
   return (
     <ScrollView style={styles.container}>
+      {/* User Info */}
+      {user && (
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>User Information</Text>
+          <View style={styles.infoRow}>
+            <Text style={styles.infoLabel}>Name:</Text>
+            <Text style={styles.infoValue}>{user.name}</Text>
+          </View>
+          <View style={styles.infoRow}>
+            <Text style={styles.infoLabel}>Email:</Text>
+            <Text style={styles.infoValue}>{user.email}</Text>
+          </View>
+          <View style={styles.infoRow}>
+            <Text style={styles.infoLabel}>Role:</Text>
+            <Text style={styles.infoValue}>{user.role.replace('_', ' ').toUpperCase()}</Text>
+          </View>
+        </View>
+      )}
+
+      {/* Store Selection */}
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Store Configuration</Text>
+        <Text style={styles.sectionTitle}>Store Selection</Text>
+
+        {loadingStores ? (
+          <ActivityIndicator size="small" color="#007AFF" />
+        ) : (
+          <>
+            {stores.length > 0 ? (
+              <>
+                <Text style={styles.label}>Select Active Store:</Text>
+                {stores.map((store) => (
+                  <TouchableOpacity
+                    key={store.id}
+                    style={[
+                      styles.storeOption,
+                      selectedStore?.id === store.id && styles.storeOptionSelected,
+                    ]}
+                    onPress={() => setSelectedStore(store)}
+                  >
+                    <View>
+                      <Text style={styles.storeName}>{store.name}</Text>
+                      {store.location && (
+                        <Text style={styles.storeLocation}>{store.location}</Text>
+                      )}
+                    </View>
+                    {selectedStore?.id === store.id && (
+                      <Text style={styles.checkmark}>✓</Text>
+                    )}
+                  </TouchableOpacity>
+                ))}
+              </>
+            ) : (
+              <Text style={styles.noStoresText}>No stores available</Text>
+            )}
+          </>
+        )}
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Legacy Store Configuration</Text>
 
         <Text style={styles.label}>Store ID</Text>
         <TextInput
@@ -265,6 +345,42 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 16,
     fontWeight: 'bold',
+  },
+  storeOption: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 15,
+    marginBottom: 10,
+    borderWidth: 2,
+    borderColor: '#ddd',
+    borderRadius: 10,
+    backgroundColor: '#fff',
+  },
+  storeOptionSelected: {
+    borderColor: '#007AFF',
+    backgroundColor: '#f0f8ff',
+  },
+  storeName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#333',
+  },
+  storeLocation: {
+    fontSize: 14,
+    color: '#777',
+    marginTop: 4,
+  },
+  checkmark: {
+    fontSize: 20,
+    color: '#007AFF',
+    fontWeight: 'bold',
+  },
+  noStoresText: {
+    fontSize: 14,
+    color: '#999',
+    textAlign: 'center',
+    padding: 20,
   },
 });
 

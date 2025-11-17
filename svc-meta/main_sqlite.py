@@ -593,6 +593,66 @@ async def get_current_user(authorization: str = Query(None, alias="Authorization
 
 
 # ============================================================================
+# STORES ENDPOINTS
+# ============================================================================
+
+@app.get("/api/stores")
+async def get_stores(
+    region: Optional[str] = Query(None),
+    is_active: Optional[bool] = Query(None, alias="is_active"),
+    db: Database = Depends(get_db)
+):
+    """
+    Get all stores with optional filters
+
+    Query parameters:
+    - region: Filter by region (optional)
+    - is_active: Filter by active status (optional)
+
+    Returns:
+    - stores: List of store objects
+    """
+    try:
+        where_clauses = []
+        params = []
+
+        if region:
+            where_clauses.append("region = ?")
+            params.append(region)
+
+        if is_active is not None:
+            where_clauses.append("is_active = ?")
+            params.append(1 if is_active else 0)
+
+        where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
+
+        query = f"""
+            SELECT store_id, store_name, location, region, is_active, created_at, updated_at
+            FROM stores
+            WHERE 1=1 {where_str}
+            ORDER BY store_name
+        """
+
+        stores = db.execute_query(query, tuple(params) if params else None)
+
+        # Convert is_active from int to bool for each store
+        for store in stores:
+            store['is_active'] = bool(store['is_active'])
+            # Format for mobile app compatibility
+            store['id'] = store['store_id']
+            store['name'] = store['store_name']
+
+        return {
+            "stores": stores,
+            "total": len(stores)
+        }
+
+    except Exception as e:
+        print(f"❌ Get stores error: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to fetch stores: {str(e)}")
+
+
+# ============================================================================
 # SCANS ENDPOINTS
 # ============================================================================
 
@@ -1100,6 +1160,166 @@ async def get_actions_by_day(
     except Exception as e:
         print(f"❌ Get actions by day error: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Failed to fetch actions by day: {str(e)}")
+
+
+@app.get("/actions/by-type")
+async def get_actions_by_type(
+    store_id: Optional[str] = Query(None),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+    status: Optional[str] = Query(None),
+    db: Database = Depends(get_db)
+):
+    """
+    Get actions grouped by type with counts
+
+    Query parameters:
+    - store_id: Filter by store (optional)
+    - from_date: Start date (YYYY-MM-DD) (optional)
+    - to_date: End date (YYYY-MM-DD) (optional)
+    - status: Filter by status (OPEN, IN_PROGRESS, DONE) (optional)
+
+    Returns actions grouped by action type
+    """
+    try:
+        where_clauses = []
+        params = []
+
+        if store_id:
+            where_clauses.append("store_id = ?")
+            params.append(store_id)
+
+        if from_date:
+            where_clauses.append("DATE(created_at) >= ?")
+            params.append(from_date)
+
+        if to_date:
+            where_clauses.append("DATE(created_at) <= ?")
+            params.append(to_date)
+
+        if status:
+            where_clauses.append("status = ?")
+            params.append(status)
+
+        where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
+
+        query = f"""
+            SELECT
+                action_type,
+                COUNT(*) as total,
+                SUM(CASE WHEN status = 'OPEN' THEN 1 ELSE 0 END) as open,
+                SUM(CASE WHEN status = 'IN_PROGRESS' THEN 1 ELSE 0 END) as in_progress,
+                SUM(CASE WHEN status = 'DONE' THEN 1 ELSE 0 END) as done,
+                SUM(CASE WHEN priority = 'High' THEN 1 ELSE 0 END) as high_priority,
+                SUM(CASE WHEN priority = 'Medium' THEN 1 ELSE 0 END) as medium_priority,
+                SUM(CASE WHEN priority = 'Low' THEN 1 ELSE 0 END) as low_priority
+            FROM actions
+            WHERE 1=1 {where_str}
+            GROUP BY action_type
+            ORDER BY total DESC
+        """
+
+        results = db.execute_query(query, tuple(params) if params else None)
+
+        return {
+            "by_type": results,
+            "total_types": len(results)
+        }
+
+    except Exception as e:
+        print(f"❌ Get actions by type error: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to fetch actions by type: {str(e)}")
+
+
+@app.get("/actions/compliance")
+async def get_compliance_metrics(
+    store_id: Optional[str] = Query(None),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
+    db: Database = Depends(get_db)
+):
+    """
+    Get compliance metrics and statistics
+
+    Query parameters:
+    - store_id: Filter by store (optional)
+    - from_date: Start date (YYYY-MM-DD) (optional)
+    - to_date: End date (YYYY-MM-DD) (optional)
+
+    Returns compliance scores and violation statistics
+    """
+    try:
+        where_clauses = []
+        params = []
+
+        if store_id:
+            where_clauses.append("s.store_id = ?")
+            params.append(store_id)
+
+        if from_date:
+            where_clauses.append("DATE(s.timestamp) >= ?")
+            params.append(from_date)
+
+        if to_date:
+            where_clauses.append("DATE(s.timestamp) <= ?")
+            params.append(to_date)
+
+        where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
+
+        # Get overall compliance metrics
+        query = f"""
+            SELECT
+                COUNT(DISTINCT s.scan_id) as total_scans,
+                SUM(s.total_violations) as total_violations,
+                SUM(s.total_detections) as total_detections,
+                COUNT(DISTINCT CASE WHEN s.total_violations = 0 THEN s.scan_id END) as compliant_scans,
+                COUNT(DISTINCT CASE WHEN s.total_violations > 0 THEN s.scan_id END) as non_compliant_scans,
+                AVG(CASE WHEN s.total_detections > 0
+                    THEN (s.total_detections - s.total_violations) * 100.0 / s.total_detections
+                    ELSE 100.0
+                END) as compliance_score
+            FROM scans s
+            WHERE 1=1 {where_str}
+        """
+
+        metrics = db.execute_query(query, tuple(params) if params else None)
+        result = metrics[0] if metrics else {
+            'total_scans': 0,
+            'total_violations': 0,
+            'total_detections': 0,
+            'compliant_scans': 0,
+            'non_compliant_scans': 0,
+            'compliance_score': 100.0
+        }
+
+        # Get violation breakdown by type
+        violation_query = f"""
+            SELECT
+                v.violation_type,
+                COUNT(*) as count,
+                v.severity
+            FROM violations v
+            JOIN scans s ON v.scan_id = s.scan_id
+            WHERE 1=1 {where_str}
+            GROUP BY v.violation_type, v.severity
+            ORDER BY count DESC
+        """
+
+        violations_by_type = db.execute_query(violation_query, tuple(params) if params else None)
+
+        return {
+            "compliance_score": round(result['compliance_score'] or 100.0, 2),
+            "total_scans": result['total_scans'] or 0,
+            "total_violations": result['total_violations'] or 0,
+            "total_detections": result['total_detections'] or 0,
+            "compliant_scans": result['compliant_scans'] or 0,
+            "non_compliant_scans": result['non_compliant_scans'] or 0,
+            "violations_by_type": violations_by_type
+        }
+
+    except Exception as e:
+        print(f"❌ Get compliance metrics error: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to fetch compliance metrics: {str(e)}")
 
 
 @app.post("/violations", status_code=201)

@@ -289,7 +289,9 @@ class ApiService {
 
   async getStores(): Promise<any> {
     try {
-      const response = await this.client.get(API_ENDPOINTS.GET_STORES);
+      const response = await axios.get(
+        `${API_CONFIG.METADATA_URL}${API_ENDPOINTS.GET_STORES}`
+      );
       return response.data;
     } catch (error) {
       console.error('Failed to get stores:', error);
@@ -304,7 +306,10 @@ class ApiService {
     category?: string;
   }): Promise<any> {
     try {
-      const response = await this.client.get(API_ENDPOINTS.GET_SCANS, { params });
+      const response = await axios.get(
+        `${API_CONFIG.METADATA_URL}${API_ENDPOINTS.GET_SCANS}`,
+        { params }
+      );
       return response.data;
     } catch (error) {
       console.error('Failed to get scans:', error);
@@ -325,6 +330,132 @@ class ApiService {
       console.error('Failed to get categories:', error);
       // Return default categories if API fails
       return ['Cereals', 'Snacks', 'Beverages', 'Dairy', 'Eggs'];
+    }
+  }
+
+  // Dashboard methods
+  async getActions(params?: {
+    store_id?: string;
+    from_date?: string;
+    to_date?: string;
+    status?: string;
+    action_type?: string;
+    priority?: string;
+  }): Promise<any> {
+    try {
+      const response = await axios.get(
+        `${API_CONFIG.METADATA_URL}${API_ENDPOINTS.GET_ACTIONS}`,
+        { params }
+      );
+      return response.data;
+    } catch (error) {
+      console.error('Failed to get actions:', error);
+      throw error;
+    }
+  }
+
+  async getActionsByDay(params?: {
+    store_id?: string;
+    from_date?: string;
+    to_date?: string;
+    status?: string;
+    action_type?: string;
+    priority?: string;
+  }): Promise<any> {
+    try {
+      const response = await axios.get(
+        `${API_CONFIG.METADATA_URL}${API_ENDPOINTS.GET_ACTIONS_BY_DAY}`,
+        { params }
+      );
+      return response.data;
+    } catch (error) {
+      console.error('Failed to get actions by day:', error);
+      throw error;
+    }
+  }
+
+  async getActionsByType(params?: {
+    store_id?: string;
+    from_date?: string;
+    to_date?: string;
+    status?: string;
+  }): Promise<any> {
+    try {
+      const response = await axios.get(
+        `${API_CONFIG.METADATA_URL}${API_ENDPOINTS.GET_ACTIONS_BY_TYPE}`,
+        { params }
+      );
+      return response.data;
+    } catch (error) {
+      console.error('Failed to get actions by type:', error);
+      throw error;
+    }
+  }
+
+  async getCompliance(params?: {
+    store_id?: string;
+    from_date?: string;
+    to_date?: string;
+  }): Promise<any> {
+    try {
+      const response = await axios.get(
+        `${API_CONFIG.METADATA_URL}/analytics/compliance`,
+        { params }
+      );
+      return response.data;
+    } catch (error) {
+      console.error('Failed to get compliance:', error);
+      throw error;
+    }
+  }
+
+  async getKPIs(params?: {
+    store_id?: string;
+    from_date?: string;
+    to_date?: string;
+  }): Promise<any> {
+    try {
+      const response = await axios.get(
+        `${API_CONFIG.METADATA_URL}/analytics/kpis`,
+        { params }
+      );
+      return response.data;
+    } catch (error) {
+      console.error('Failed to get KPIs:', error);
+      throw error;
+    }
+  }
+
+  async getAnalyticsActionsByType(params?: {
+    store_id?: string;
+    from_date?: string;
+    to_date?: string;
+  }): Promise<any> {
+    try {
+      const response = await axios.get(
+        `${API_CONFIG.METADATA_URL}/analytics/actions-by-type`,
+        { params }
+      );
+      return response.data;
+    } catch (error) {
+      console.error('Failed to get analytics actions by type:', error);
+      throw error;
+    }
+  }
+
+  async updateAction(
+    actionId: string,
+    updates: { status?: string; completed_at?: string }
+  ): Promise<any> {
+    try {
+      const response = await axios.patch(
+        `${API_CONFIG.METADATA_URL}${API_ENDPOINTS.UPDATE_ACTION}/${actionId}`,
+        updates
+      );
+      return response.data;
+    } catch (error) {
+      console.error('Failed to update action:', error);
+      throw error;
     }
   }
 }

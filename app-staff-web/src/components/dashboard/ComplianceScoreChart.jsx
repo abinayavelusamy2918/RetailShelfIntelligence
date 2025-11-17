@@ -8,7 +8,7 @@ const SEVERITY_MAP = {
   'High Priority': 'High'
 };
 
-export default function ComplianceScoreChart({ data, onClick }) {
+export default function ComplianceScoreChart({ data, onClick, selectedSeverity }) {
   const RADIAN = Math.PI / 180;
   const renderCustomizedLabel = ({ cx, cy, midAngle, innerRadius, outerRadius, percent }) => {
     const radius = innerRadius + (outerRadius - innerRadius) * 0.5;
@@ -53,9 +53,20 @@ export default function ComplianceScoreChart({ data, onClick }) {
             onClick={handleClick}
             style={{ cursor: onClick ? 'pointer' : 'default' }}
           >
-            {data.map((entry, index) => (
-              <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-            ))}
+            {data.map((entry, index) => {
+              const severity = SEVERITY_MAP[entry.name];
+              const isSelected = selectedSeverity === severity;
+              return (
+                <Cell
+                  key={`cell-${index}`}
+                  fill={COLORS[index % COLORS.length]}
+                  fillOpacity={isSelected ? 1 : (selectedSeverity ? 0.3 : 1)}
+                  stroke={isSelected ? '#1e40af' : 'none'}
+                  strokeWidth={isSelected ? 3 : 0}
+                  style={{ outline: 'none' }}
+                />
+              );
+            })}
           </Pie>
           <Tooltip
             contentStyle={{

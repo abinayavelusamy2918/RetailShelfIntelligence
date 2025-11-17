@@ -160,17 +160,34 @@ export default function Dashboard() {
 
   const handleActionTypeClick = (typeKey) => {
     console.log('📊 Action type clicked:', typeKey);
-    setActionTypeFilter(typeKey);
+    // Toggle: if same type clicked again, deselect it
+    if (actionTypeFilter === typeKey) {
+      setActionTypeFilter(null);
+      console.log('🔄 Deselected action type filter');
+    } else {
+      setActionTypeFilter(typeKey);
+      console.log('✅ Selected action type filter:', typeKey);
+    }
     // Don't auto-switch tabs - let user click "Apply Filters" button
   };
 
   const handleSeverityClick = (severity) => {
     console.log('🎯 Severity clicked:', severity);
-    setSeverityFilter(severity);
+    // Toggle: if same severity clicked again, deselect it
+    if (severityFilter === severity) {
+      setSeverityFilter(null);
+      console.log('🔄 Deselected severity filter');
+    } else {
+      setSeverityFilter(severity);
+      console.log('✅ Selected severity filter:', severity);
+    }
     // Don't auto-switch tabs - let user click "Apply Filters" button
   };
 
   const handleApplyFilters = () => {
+    console.log('🚀 Applying filters and switching to actions tab');
+    console.log('   Action Type Filter:', actionTypeFilter);
+    console.log('   Severity Filter:', severityFilter);
     setActiveTab('actions');
   };
 
@@ -232,11 +249,19 @@ export default function Dashboard() {
             <div className="charts-grid">
               <div className="card chart-card">
                 <h3 className="chart-title">Actions by Type</h3>
-                <ActionsByTypeChart data={actionsByType} onClick={handleActionTypeClick} />
+                <ActionsByTypeChart
+                  data={actionsByType}
+                  onClick={handleActionTypeClick}
+                  selectedType={actionTypeFilter}
+                />
               </div>
               <div className="card chart-card">
                 <h3 className="chart-title">Compliance Status</h3>
-                <ComplianceScoreChart data={complianceData} onClick={handleSeverityClick} />
+                <ComplianceScoreChart
+                  data={complianceData}
+                  onClick={handleSeverityClick}
+                  selectedSeverity={severityFilter}
+                />
               </div>
             </div>
 
