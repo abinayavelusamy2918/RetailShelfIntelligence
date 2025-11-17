@@ -7,6 +7,9 @@ import {
   TouchableOpacity,
   RefreshControl,
   Alert,
+  ActivityIndicator,
+  Image,
+  Modal,
 } from 'react-native';
 import { format } from 'date-fns';
 import { useFocusEffect } from '@react-navigation/native';
@@ -16,16 +19,33 @@ import {
   removePendingUpload,
   addToHistory,
   clearFailedUploads,
+  clearHistory,
+  clearAllPendingUploads,
   UploadHistory,
   PendingUpload,
 } from '../services/storage';
 import ApiService from '../services/api';
+import UploadQueue, { QueuedUpload } from '../services/uploadQueue';
 
 function HistoryScreen() {
   const [history, setHistory] = useState<UploadHistory[]>([]);
   const [pending, setPending] = useState<PendingUpload[]>([]);
+  const [queuedUploads, setQueuedUploads] = useState<QueuedUpload[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [expandedImage, setExpandedImage] = useState<string | null>(null);
+
+  // Subscribe to upload queue updates
+  useEffect(() => {
+    const unsubscribe = UploadQueue.subscribe((queue) => {
+      setQueuedUploads(queue);
+    });
+
+    // Load initial queue
+    UploadQueue.getQueue().then(setQueuedUploads);
+
+    return unsubscribe;
+  }, []);
 
   // Reload data whenever the screen comes into focus
   useFocusEffect(
@@ -62,7 +82,7 @@ function HistoryScreen() {
         const result = await ApiService.uploadImage(
           upload.uri,
           upload.storeId,
-          upload.aisle,
+          upload.photos,
           upload.timestamp
         );
 
@@ -71,10 +91,11 @@ function HistoryScreen() {
           await addToHistory({
             id: upload.id,
             storeId: upload.storeId,
-            aisle: upload.aisle,
+            photos: upload.photos,
             timestamp: upload.timestamp,
             scanId: result.scanId,
             status: 'success',
+            imageUri: upload.uri,
           });
           successCount++;
         } else {
@@ -121,7 +142,138 @@ function HistoryScreen() {
     );
   };
 
-  const renderHistoryItem = ({ item }: { item: UploadHistory }) => (
+  const handleRetryQueue = async () => {
+    const stuckUploads = activeQueue.filter(
+      u => u.status === 'uploading' || u.status === 'queued' || u.status === 'failed'
+    );
+
+    if (stuckUploads.length === 0) {
+      Alert.alert('Info', 'No uploads to retry');
+      return;
+    }
+
+    Alert.alert(
+      'Retry Uploads',
+      `Retry ${stuckUploads.length} upload(s) in the queue?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Retry All',
+          onPress: async () => {
+            let retryCount = 0;
+            for (const upload of stuckUploads) {
+              await UploadQueue.retryUpload(upload.id);
+              retryCount++;
+            }
+            Alert.alert('Success', `Retrying ${retryCount} upload(s)`);
+            // Trigger queue processing
+            UploadQueue.processQueue();
+          },
+        },
+      ]
+    );
+  };
+
+  const handleClearQueue = async () => {
+    if (activeQueue.length === 0) {
+      Alert.alert('Info', 'Queue is already empty');
+      return;
+    }
+
+    Alert.alert(
+      'Clear Upload Queue',
+      `This will remove ALL ${activeQueue.length} upload(s) from the queue. This cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Clear All',
+          style: 'destructive',
+          onPress: async () => {
+            await UploadQueue.clearAll();
+            Alert.alert('Success', 'Upload queue cleared');
+          },
+        },
+      ]
+    );
+  };
+
+  const renderQueuedItem = ({ item }: { item: QueuedUpload }) => {
+    console.log(`[HISTORY] Rendering queued item - ID: ${item.id.substring(0, 10)}, Category: ${item.photos}`);
+    return (
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <View
+            style={[
+              styles.statusBadge,
+              item.status === 'uploading' && styles.statusUploading,
+              item.status === 'queued' && styles.statusQueued,
+              item.status === 'completed' && styles.statusSuccess,
+              item.status === 'failed' && styles.statusFailed,
+            ]}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              {item.status === 'uploading' && (
+                <ActivityIndicator size="small" color="#FF9800" style={{ marginRight: 6 }} />
+              )}
+              <Text style={styles.statusText}>
+                {item.status === 'uploading' && `PROCESSING ${item.progress}%`}
+                {item.status === 'queued' && 'QUEUED'}
+                {item.status === 'completed' && 'COMPLETED'}
+                {item.status === 'failed' && `FAILED (${item.retryCount}/${3})`}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.cardBody}>
+          <View style={styles.contentRow}>
+            {item.imageUri && (
+              <TouchableOpacity onPress={() => setExpandedImage(item.imageUri)}>
+                <Image source={{ uri: item.imageUri }} style={styles.thumbnail} resizeMode="cover" />
+              </TouchableOpacity>
+            )}
+            <View style={styles.infoColumn}>
+              <View style={styles.infoRow}>
+                <Text style={styles.label}>Category:</Text>
+                <Text style={styles.value}>{item.photos || 'N/A'}</Text>
+              </View>
+            <View style={styles.infoRow}>
+              <Text style={styles.label}>Time:</Text>
+              <Text style={styles.value}>
+                {format(new Date(item.timestamp), 'MMM dd, HH:mm')}
+              </Text>
+            </View>
+            {item.scanId && (
+              <View style={styles.infoRow}>
+                <Text style={styles.label}>Scan ID:</Text>
+                <Text style={styles.value}>{item.scanId}</Text>
+              </View>
+            )}
+          </View>
+        </View>
+        {item.error && (
+          <View style={[styles.infoRow, { marginTop: 8 }]}>
+            <Text style={[styles.value, { color: '#F44336', flex: 1 }]}>
+              {item.error}
+            </Text>
+          </View>
+        )}
+        {item.status === 'failed' && item.retryCount < 3 && (
+          <TouchableOpacity
+            style={styles.retryButton}
+            onPress={() => UploadQueue.retryUpload(item.id)}
+          >
+            <Text style={styles.retryButtonText}>Retry Now</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+    </View>
+    );
+  };
+
+  const renderHistoryItem = ({ item }: { item: UploadHistory }) => {
+    console.log(`[HISTORY] Rendering history item - ID: ${item.id.substring(0, 10)}, Category: ${item.photos}`);
+    return (
     <View style={styles.card}>
       <View style={styles.cardHeader}>
         <View
@@ -141,58 +293,153 @@ function HistoryScreen() {
       </View>
 
       <View style={styles.cardBody}>
-        <View style={styles.infoRow}>
-          <Text style={styles.label}>Store:</Text>
-          <Text style={styles.value}>{item.storeId}</Text>
-        </View>
-        <View style={styles.infoRow}>
-          <Text style={styles.label}>Aisle:</Text>
-          <Text style={styles.value}>{item.aisle}</Text>
-        </View>
-        <View style={styles.infoRow}>
-          <Text style={styles.label}>Time:</Text>
-          <Text style={styles.value}>
-            {format(new Date(item.timestamp), 'MMM dd, HH:mm')}
-          </Text>
-        </View>
-        {item.scanId && (
-          <View style={styles.infoRow}>
-            <Text style={styles.label}>Scan ID:</Text>
-            <Text style={styles.value}>{item.scanId}</Text>
+        <View style={styles.contentRow}>
+          {item.imageUri && (
+            <TouchableOpacity onPress={() => setExpandedImage(item.imageUri)}>
+              <Image source={{ uri: item.imageUri }} style={styles.thumbnail} resizeMode="cover" />
+            </TouchableOpacity>
+          )}
+          <View style={styles.infoColumn}>
+            <View style={styles.infoRow}>
+              <Text style={styles.label}>Category:</Text>
+              <Text style={styles.value}>{item.photos || 'N/A'}</Text>
+            </View>
+            <View style={styles.infoRow}>
+              <Text style={styles.label}>Time:</Text>
+              <Text style={styles.value}>
+                {format(new Date(item.timestamp), 'MMM dd, HH:mm')}
+              </Text>
+            </View>
+            {item.scanId && (
+              <View style={styles.infoRow}>
+                <Text style={styles.label}>Scan ID:</Text>
+                <Text style={styles.value}>{item.scanId}</Text>
+              </View>
+            )}
           </View>
-        )}
+        </View>
       </View>
     </View>
-  );
+    );
+  };
+
+  // Show ALL queue items including completed ones (completed = upload history)
+  const activeQueue = queuedUploads;
+
+  // Get IDs of items in queue to avoid duplicates with old history
+  const queuedIds = new Set(activeQueue.map(q => q.id));
+
+  // Filter history to exclude items that are in the queue
+  // Sort history by timestamp (most recent first)
+  const sortedHistory = [...history]
+    .filter(h => !queuedIds.has(h.id))
+    .sort((a, b) => {
+      const timeA = new Date(a.timestamp).getTime();
+      const timeB = new Date(b.timestamp).getTime();
+      console.log(`Comparing: ${a.timestamp} (${timeA}) vs ${b.timestamp} (${timeB})`);
+      return timeB - timeA; // Most recent first
+    });
+
+  console.log('History order after sort:', sortedHistory.map(h => ({
+    id: h.id.substring(0, 10),
+    timestamp: h.timestamp,
+    time: new Date(h.timestamp).getTime()
+  })));
+
+  console.log('[HISTORY] Render stats:', {
+    queuedUploadsTotal: queuedUploads.length,
+    activeQueueLength: activeQueue.length,
+    historyLength: history.length,
+    pendingLength: pending.length,
+    queuedUploadsDetails: queuedUploads.map(u => ({ id: u.id.substring(0, 10), status: u.status })),
+  });
+
+  // Items that need action (not completed)
+  const itemsNeedingAction = queuedUploads.filter(u => u.status !== 'completed');
 
   return (
     <View style={styles.container}>
       <View style={styles.header}>
         <Text style={styles.title}>Upload History</Text>
-        <View style={styles.buttonRow}>
-          {pending.length > 0 && (
-            <TouchableOpacity
-              style={styles.syncButton}
-              onPress={syncPendingUploads}
-              disabled={syncing}
-            >
-              <Text style={styles.syncButtonText}>
-                {syncing ? 'Syncing...' : `Sync ${pending.length} pending`}
-              </Text>
-            </TouchableOpacity>
-          )}
-          {history.filter(item => item.status === 'failed').length > 0 && (
-            <TouchableOpacity
-              style={styles.clearButton}
-              onPress={handleClearFailedUploads}
-            >
-              <Text style={styles.clearButtonText}>Clear Failed</Text>
-            </TouchableOpacity>
-          )}
+        <View style={styles.buttonContainer}>
+          <View style={styles.buttonRow}>
+            {itemsNeedingAction.length > 0 && (
+              <>
+                <TouchableOpacity
+                  style={styles.syncButton}
+                  onPress={handleRetryQueue}
+                >
+                  <Text style={styles.syncButtonText}>Retry Queue</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.clearButton}
+                  onPress={handleClearQueue}
+                >
+                  <Text style={styles.clearButtonText}>Clear Queue</Text>
+                </TouchableOpacity>
+              </>
+            )}
+            {(queuedUploads.length > 0 || history.length > 0 || pending.length > 0) && (
+              <TouchableOpacity
+                style={[styles.clearButton, { backgroundColor: '#FF6B00' }]}
+                onPress={async () => {
+                  const totalCount = queuedUploads.length + history.length + pending.length;
+                  Alert.alert(
+                    'Clear ALL History & Queue',
+                    `Remove ALL ${totalCount} item(s) from queue, history, and pending uploads? This cannot be undone.`,
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: 'Clear Everything',
+                        style: 'destructive',
+                        onPress: async () => {
+                          // Clear all three systems
+                          await UploadQueue.clearAll();
+                          await clearHistory();
+                          await clearAllPendingUploads();
+
+                          // Reload data to reflect changes
+                          await loadData();
+
+                          console.log('[CLEAR] Cleared all upload data from all systems');
+                          Alert.alert('Success', 'All upload data cleared from queue, history, and pending uploads');
+                        },
+                      },
+                    ]
+                  );
+                }}
+              >
+                <Text style={styles.clearButtonText}>
+                  Clear ALL ({queuedUploads.length + history.length + pending.length})
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+          <View style={styles.buttonRow}>
+            {pending.length > 0 && (
+              <TouchableOpacity
+                style={styles.syncButton}
+                onPress={syncPendingUploads}
+                disabled={syncing}
+              >
+                <Text style={styles.syncButtonText}>
+                  {syncing ? 'Syncing...' : `Sync ${pending.length} pending`}
+                </Text>
+              </TouchableOpacity>
+            )}
+            {history.filter(item => item.status === 'failed').length > 0 && (
+              <TouchableOpacity
+                style={styles.clearButton}
+                onPress={handleClearFailedUploads}
+              >
+                <Text style={styles.clearButtonText}>Clear Failed</Text>
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
       </View>
 
-      {history.length === 0 ? (
+      {history.length === 0 && activeQueue.length === 0 ? (
         <View style={styles.emptyContainer}>
           <Text style={styles.emptyText}>No upload history yet</Text>
           <Text style={styles.emptySubtext}>
@@ -201,15 +448,67 @@ function HistoryScreen() {
         </View>
       ) : (
         <FlatList
-          data={history}
-          renderItem={renderHistoryItem}
-          keyExtractor={(item, index) => `${item.id}-${index}`}
+          data={[]}
+          renderItem={() => null}
+          keyExtractor={(item, index) => `empty-${index}`}
           contentContainerStyle={styles.list}
           refreshControl={
             <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
           }
+          ListHeaderComponent={
+            <>
+              {activeQueue.length > 0 && (
+                <View style={styles.section}>
+                  <Text style={styles.sectionTitle}>
+                    Processing Queue ({activeQueue.length})
+                  </Text>
+                  {activeQueue.map((item, index) => (
+                    <View key={`queue-${item.id}-${index}`}>
+                      {renderQueuedItem({ item })}
+                    </View>
+                  ))}
+                </View>
+              )}
+              {sortedHistory.length > 0 && (
+                <View style={styles.section}>
+                  <Text style={styles.sectionTitle}>
+                    Upload History ({sortedHistory.length})
+                  </Text>
+                  {sortedHistory.map((item, index) => (
+                    <View key={`history-${item.id}-${index}`}>
+                      {renderHistoryItem({ item })}
+                    </View>
+                  ))}
+                </View>
+              )}
+            </>
+          }
         />
       )}
+
+      {/* Image Expansion Modal */}
+      <Modal
+        visible={expandedImage !== null}
+        transparent={true}
+        onRequestClose={() => setExpandedImage(null)}
+        animationType="fade"
+      >
+        <TouchableOpacity
+          style={styles.modalOverlay}
+          activeOpacity={1}
+          onPress={() => setExpandedImage(null)}
+        >
+          <View style={styles.modalContent}>
+            {expandedImage && (
+              <Image
+                source={{ uri: expandedImage }}
+                style={styles.expandedImage}
+                resizeMode="contain"
+              />
+            )}
+          </View>
+        </TouchableOpacity>
+      </Modal>
     </View>
   );
 };
@@ -229,6 +528,9 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: 'bold',
     marginBottom: 10,
+  },
+  buttonContainer: {
+    gap: 10,
   },
   buttonRow: {
     flexDirection: 'row',
@@ -292,12 +594,72 @@ const styles = StyleSheet.create({
   statusFailed: {
     backgroundColor: '#FFEBEE',
   },
+  statusUploading: {
+    backgroundColor: '#FFF3E0',
+  },
+  statusQueued: {
+    backgroundColor: '#E3F2FD',
+  },
   statusText: {
     fontSize: 12,
     fontWeight: '600',
   },
+  section: {
+    marginBottom: 20,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#333',
+    marginBottom: 12,
+    paddingHorizontal: 5,
+  },
+  retryButton: {
+    backgroundColor: '#007AFF',
+    padding: 10,
+    borderRadius: 6,
+    marginTop: 10,
+    alignItems: 'center',
+  },
+  retryButtonText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '600',
+  },
   cardBody: {
     padding: 15,
+  },
+  contentRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    marginBottom: 8,
+  },
+  thumbnail: {
+    width: 100,
+    height: 100,
+    borderRadius: 8,
+    marginRight: 12,
+    backgroundColor: '#f0f0f0',
+  },
+  infoColumn: {
+    flex: 1,
+    justifyContent: 'flex-start',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.9)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalContent: {
+    width: '100%',
+    height: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  expandedImage: {
+    width: '95%',
+    height: '90%',
   },
   infoRow: {
     flexDirection: 'row',

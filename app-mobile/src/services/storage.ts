@@ -11,7 +11,7 @@ export interface PendingUpload {
   id: string;
   uri: string;
   storeId: string;
-  aisle: string;
+  photos: string;
   timestamp: string;
   metadata?: any;
 }
@@ -19,10 +19,11 @@ export interface PendingUpload {
 export interface UploadHistory {
   id: string;
   storeId: string;
-  aisle: string;
+  photos: string;
   timestamp: string;
   scanId?: string;
   status: 'success' | 'failed' | 'pending';
+  imageUri?: string;
 }
 
 // Store ID Management
@@ -112,6 +113,15 @@ export const clearFailedUploads = async (): Promise<void> => {
     await AsyncStorage.setItem(KEYS.UPLOAD_HISTORY, JSON.stringify(filtered));
   } catch (error) {
     console.error('Error clearing failed uploads:', error);
+  }
+};
+
+export const clearAllPendingUploads = async (): Promise<void> => {
+  try {
+    await AsyncStorage.setItem(KEYS.PENDING_UPLOADS, JSON.stringify([]));
+    console.log('[STORAGE] Cleared all pending uploads');
+  } catch (error) {
+    console.error('Error clearing pending uploads:', error);
   }
 };
 

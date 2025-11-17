@@ -414,6 +414,31 @@ async def create_store_planogram_map(
     return result
 
 
+@app.get("/meta/store-categories", response_model=List[str])
+async def get_store_categories(
+    store_id: str = Query(..., description="Store ID to get categories for"),
+    effective_date: Optional[date] = Query(None),
+    db: Database = Depends(get_db)
+):
+    """Get all categories available for a specific store"""
+    if effective_date is None:
+        effective_date = date.today()
+
+    query = """
+        SELECT DISTINCT category
+        FROM store_planogram_map
+        WHERE store_id = %s
+          AND effective_from <= %s
+          AND (effective_to IS NULL OR effective_to >= %s)
+        ORDER BY category
+    """
+
+    results = db.execute_query(query, (store_id, effective_date, effective_date))
+    categories = [row['category'] for row in results]
+
+    return categories
+
+
 # ============================================================================
 # PRICING ENDPOINTS
 # ============================================================================

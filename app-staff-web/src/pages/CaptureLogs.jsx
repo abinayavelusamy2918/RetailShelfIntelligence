@@ -1,24 +1,80 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { format, subDays, addDays } from 'date-fns';
-import { scansAPI } from '../services/api';
+import { scansAPI, storeAPI, categoriesAPI } from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import { Check, AlertTriangle, Camera } from 'lucide-react';
 import './CaptureLogs.css';
 
 export default function CaptureLogs() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [scans, setScans] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   // Filters
-  const [storeId, setStoreId] = useState('SG001');
+  const [storeId, setStoreId] = useState(user?.store_id || user?.store_ids?.[0] || '');
+  const [stores, setStores] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [category, setCategory] = useState('');
   const [dateFrom, setDateFrom] = useState(format(subDays(new Date(), 7), 'yyyy-MM-dd'));
   // Add 1 day to "to" date to include all of today (midnight tomorrow = end of today)
   const [dateTo, setDateTo] = useState(format(addDays(new Date(), 1), 'yyyy-MM-dd'));
 
+  // Check if user can view multiple stores
+  const canViewAllStores = user?.role === 'store_manager' || user?.role === 'regional_manager';
+
+  // Load stores if user has access to multiple stores
   useEffect(() => {
-    fetchScans();
+    const loadStores = async () => {
+      if (canViewAllStores) {
+        try {
+          const data = await storeAPI.getStores();
+          setStores(data.stores || []);
+
+          // Set default store if not already set
+          if (!storeId && data.stores && data.stores.length > 0) {
+            setStoreId(data.stores[0].id);
+          }
+        } catch (err) {
+          console.error('Failed to load stores:', err);
+          // Use hardcoded stores as fallback
+          setStores([
+            { id: 'SG001', name: 'Singapore - Orchard' },
+            { id: 'SG002', name: 'Singapore - Marina' },
+            { id: 'MY001', name: 'Malaysia - KL Central' },
+          ]);
+        }
+      }
+    };
+
+    loadStores();
+  }, [canViewAllStores, user]);
+
+  // Load categories when store changes
+  useEffect(() => {
+    const loadCategories = async () => {
+      if (storeId) {
+        try {
+          const data = await categoriesAPI.getStoreCategories(storeId);
+          setCategories(data || []);
+        } catch (err) {
+          console.error('Failed to load categories:', err);
+          // Use fallback categories
+          setCategories(['Snacks', 'Dairy', 'Beverages', 'Frozen']);
+        }
+      }
+    };
+
+    loadCategories();
+  }, [storeId]);
+
+  // Fetch scans when filters change
+  useEffect(() => {
+    if (storeId) {
+      fetchScans();
+    }
   }, [storeId, category, dateFrom, dateTo]);
 
   const fetchScans = async () => {
@@ -54,9 +110,19 @@ export default function CaptureLogs() {
 
   const getQualityBadge = (quality) => {
     if (quality?.ok) {
-      return <span className="badge badge-success">✓ Pass</span>;
+      return (
+        <span className="badge badge-success">
+          <Check size={14} style={{ marginRight: '4px' }} />
+          Pass
+        </span>
+      );
     }
-    return <span className="badge badge-warning">⚠ Issues</span>;
+    return (
+      <span className="badge badge-warning">
+        <AlertTriangle size={14} style={{ marginRight: '4px' }} />
+        Issues
+      </span>
+    );
   };
 
   const getViolationCount = (summary) => {
@@ -77,20 +143,26 @@ export default function CaptureLogs() {
       {/* Filters */}
       <div className="card filters-card">
         <div className="filters-grid">
-          <div className="filter-group">
-            <label htmlFor="store">Store</label>
-            <select
-              id="store"
-              value={storeId}
-              onChange={(e) => setStoreId(e.target.value)}
-              className="filter-input"
-            >
-              <option value="SG001">Singapore - Orchard</option>
-              <option value="SG002">Singapore - Marina</option>
-              <option value="MY001">Malaysia - KL Central</option>
-            </select>
-          </div>
+          {/* Store filter - only show for managers */}
+          {canViewAllStores && stores.length > 0 && (
+            <div className="filter-group">
+              <label htmlFor="store">Store</label>
+              <select
+                id="store"
+                value={storeId}
+                onChange={(e) => setStoreId(e.target.value)}
+                className="filter-input"
+              >
+                {stores.map((store) => (
+                  <option key={store.id} value={store.id}>
+                    {store.id} - {store.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
+          {/* Category filter - dynamic from database */}
           <div className="filter-group">
             <label htmlFor="category">Category</label>
             <select
@@ -100,13 +172,15 @@ export default function CaptureLogs() {
               className="filter-input"
             >
               <option value="">All Categories</option>
-              <option value="Snacks">Snacks</option>
-              <option value="Dairy">Dairy</option>
-              <option value="Beverages">Beverages</option>
-              <option value="Frozen">Frozen</option>
+              {categories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
             </select>
           </div>
 
+          {/* Date filters */}
           <div className="filter-group">
             <label htmlFor="dateFrom">From</label>
             <input
@@ -143,7 +217,7 @@ export default function CaptureLogs() {
       ) : scans.length === 0 ? (
         <div className="card">
           <div className="empty-state">
-            <div className="empty-state-icon">📷</div>
+            <Camera size={48} className="empty-state-icon" />
             <div className="empty-state-title">No scans found</div>
             <div className="empty-state-description">
               No shelf scans match your filters. Try adjusting the date range or category.

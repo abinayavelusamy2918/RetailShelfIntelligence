@@ -10,57 +10,41 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { useStore } from '../context/StoreContext';
+import { useAuth } from '../context/StoreContext';
 
 interface LoginScreenProps {
   onLoginSuccess: () => void;
 }
 
-// Store credentials (in production, this would be validated against a backend API)
-const VALID_STORES = {
-  'SG001': { password: 'sg001pass', name: 'Singapore Store 1' },
-  'SG002': { password: 'sg002pass', name: 'Singapore Store 2' },
-  'MY001': { password: 'my001pass', name: 'Malaysia Store 1' },
-  'US001': { password: 'us001pass', name: 'USA Store 1' },
-};
-
 function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
-  const [storeIdInput, setStoreIdInput] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const { setStoreId } = useStore();
+  const { login } = useAuth();
 
   const handleLogin = async () => {
-    if (!storeIdInput.trim() || !password.trim()) {
-      Alert.alert('Error', 'Please enter both Store ID and Password');
+    if (!email.trim() || !password.trim()) {
+      Alert.alert('Error', 'Please enter both Email and Password');
       return;
     }
 
     setIsLoading(true);
 
-    // Simulate API call delay
-    await new Promise(resolve => setTimeout(resolve, 500));
+    try {
+      // Clear any existing invalid tokens and upload queue first
+      await import('@react-native-async-storage/async-storage').then(({ default: AsyncStorage }) =>
+        AsyncStorage.multiRemove(['@access_token', '@refresh_token', '@user_data', '@upload_queue'])
+      );
 
-    const storeCredentials = VALID_STORES[storeIdInput.toUpperCase() as keyof typeof VALID_STORES];
-
-    if (!storeCredentials) {
+      await login(email.trim().toLowerCase(), password);
       setIsLoading(false);
-      Alert.alert('Login Failed', 'Invalid Store ID');
-      return;
-    }
-
-    if (storeCredentials.password !== password) {
+      Alert.alert('Login Successful', 'Welcome!', [
+        { text: 'OK', onPress: onLoginSuccess },
+      ]);
+    } catch (error: any) {
       setIsLoading(false);
-      Alert.alert('Login Failed', 'Invalid Password');
-      return;
+      Alert.alert('Login Failed', error.message || 'Invalid email or password');
     }
-
-    // Login successful
-    await setStoreId(storeIdInput.toUpperCase());
-    setIsLoading(false);
-    Alert.alert('Login Successful', `Welcome to ${storeCredentials.name}`, [
-      { text: 'OK', onPress: onLoginSuccess },
-    ]);
   };
 
   return (
@@ -76,14 +60,15 @@ function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
 
         <View style={styles.form}>
           <View style={styles.inputContainer}>
-            <Text style={styles.label}>Store ID</Text>
+            <Text style={styles.label}>Email Address</Text>
             <TextInput
               style={styles.input}
-              value={storeIdInput}
-              onChangeText={setStoreIdInput}
-              placeholder="Enter Store ID (e.g., SG001)"
-              autoCapitalize="characters"
+              value={email}
+              onChangeText={setEmail}
+              placeholder="Enter Email"
+              autoCapitalize="none"
               autoCorrect={false}
+              keyboardType="email-address"
               editable={!isLoading}
             />
           </View>
@@ -116,10 +101,9 @@ function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
 
           <View style={styles.demoCredentials}>
             <Text style={styles.demoTitle}>Demo Credentials:</Text>
-            <Text style={styles.demoText}>Store ID: SG001 | Password: sg001pass</Text>
-            <Text style={styles.demoText}>Store ID: SG002 | Password: sg002pass</Text>
-            <Text style={styles.demoText}>Store ID: MY001 | Password: my001pass</Text>
-            <Text style={styles.demoText}>Store ID: US001 | Password: us001pass</Text>
+            <Text style={styles.demoText}>Staff: staff.sg001@retail.com | password123</Text>
+            <Text style={styles.demoText}>Manager: manager.sg001@retail.com | password123</Text>
+            <Text style={styles.demoText}>Regional: regional.apac@retail.com | password123</Text>
           </View>
         </View>
       </View>

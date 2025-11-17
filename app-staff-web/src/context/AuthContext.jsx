@@ -33,20 +33,46 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (credentials) => {
     try {
-      // TODO: Replace with actual API call
-      // const response = await authAPI.login(credentials);
+      // Call actual authentication API
+      const METADATA_URL = import.meta.env.VITE_METADATA_URL || 'http://localhost:8001';
+      const response = await fetch(`${METADATA_URL}/auth/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email: credentials.email,
+          password: credentials.password,
+        }),
+      });
 
-      // Mock login for now
-      const mockUser = getMockUser(credentials.email, credentials.password);
-
-      if (!mockUser) {
-        throw new Error('Invalid credentials');
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.detail || 'Login failed');
       }
 
-      setUser(mockUser);
-      localStorage.setItem('retail_shelf_user', JSON.stringify(mockUser));
+      const data = await response.json();
 
-      return mockUser;
+      // Map backend user data to frontend format
+      const user = {
+        id: data.user.user_id,
+        email: data.user.email,
+        name: data.user.name,
+        role: data.user.role,
+        store_id: data.user.store_ids?.[0] || null,
+        store_ids: data.user.store_ids,
+        store_name: data.user.store_ids?.[0] || 'All Stores',
+        permissions: getPermissionsForRole(data.user.role),
+      };
+
+      setUser(user);
+
+      // Store user data and tokens
+      localStorage.setItem('retail_shelf_user', JSON.stringify(user));
+      localStorage.setItem('access_token', data.access_token);
+      localStorage.setItem('refresh_token', data.refresh_token);
+
+      return user;
     } catch (error) {
       console.error('Login failed:', error);
       throw error;
@@ -56,6 +82,8 @@ export const AuthProvider = ({ children }) => {
   const logout = () => {
     setUser(null);
     localStorage.removeItem('retail_shelf_user');
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('refresh_token');
     navigate('/login');
   };
 
@@ -69,6 +97,16 @@ export const AuthProvider = ({ children }) => {
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
+
+// Helper function to get permissions based on role
+function getPermissionsForRole(role) {
+  const rolePermissions = {
+    'store_staff': ['view_scans', 'complete_actions'],
+    'store_manager': ['view_scans', 'complete_actions', 'view_all_stores', 'manage_staff'],
+    'regional_manager': ['view_scans', 'complete_actions', 'view_all_stores', 'view_analytics'],
+  };
+  return rolePermissions[role] || [];
+}
 
 // Mock user database for demo
 function getMockUser(email, password) {

@@ -2,17 +2,28 @@ import { BrowserRouter as Router, Routes, Route, Link, useLocation, Navigate } f
 import { AuthProvider, useAuth } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Login from './pages/Login';
+import Dashboard from './pages/Dashboard';
 import CaptureLogs from './pages/CaptureLogs';
-import MyActions from './pages/MyActions';
 import ScanDetail from './pages/ScanDetail';
+import { Package, ClipboardList, BarChart3, Menu, X } from 'lucide-react';
+import { useState } from 'react';
 import './App.css';
 
 function Navigation() {
   const location = useLocation();
   const { user, logout } = useAuth();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const isActive = (path) => {
     return location.pathname === path || location.pathname.startsWith(path + '/');
+  };
+
+  const toggleSidebar = () => {
+    setSidebarOpen(!sidebarOpen);
+  };
+
+  const closeSidebar = () => {
+    setSidebarOpen(false);
   };
 
   // Don't show navigation on login page
@@ -21,41 +32,64 @@ function Navigation() {
   }
 
   return (
-    <nav className="navbar">
-      <div className="container navbar-content">
-        <div className="navbar-brand">
-          <span className="navbar-icon">📦</span>
-          <span className="navbar-title">Retail Shelf</span>
-        </div>
-        <div className="navbar-center">
-          <div className="navbar-links">
-            <Link
-              to="/"
-              className={`nav-link ${isActive('/') && !isActive('/actions') ? 'active' : ''}`}
-            >
-              📋 Capture Logs
-            </Link>
-            <Link
-              to="/actions"
-              className={`nav-link ${isActive('/actions') ? 'active' : ''}`}
-            >
-              ✅ My Actions
-            </Link>
-          </div>
-        </div>
-        {user && (
-          <div className="navbar-user">
-            <div className="user-info">
-              <div className="user-name">{user.name}</div>
-              <div className="user-store">{user.store_name}</div>
-            </div>
-            <button onClick={logout} className="btn btn-secondary btn-sm">
-              Logout
+    <>
+      {/* Top Navigation Bar */}
+      <nav className="navbar">
+        <div className="container navbar-content">
+          <div className="navbar-left">
+            <button className="hamburger-btn" onClick={toggleSidebar}>
+              <Menu size={24} />
             </button>
+            <div className="navbar-brand">
+              <Package size={24} className="navbar-icon" />
+              <span className="navbar-title">Retail Shelf</span>
+            </div>
           </div>
-        )}
+          {user && (
+            <div className="navbar-user">
+              <div className="user-info">
+                <div className="user-name">{user.name}</div>
+                <div className="user-store">{user.store_name}</div>
+              </div>
+              <button onClick={logout} className="btn btn-secondary btn-sm">
+                Logout
+              </button>
+            </div>
+          )}
+        </div>
+      </nav>
+
+      {/* Sidebar */}
+      <div className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
+        <div className="sidebar-header">
+          <h2 className="sidebar-title">Menu</h2>
+          <button className="sidebar-close-btn" onClick={closeSidebar}>
+            <X size={24} />
+          </button>
+        </div>
+        <nav className="sidebar-nav">
+          <Link
+            to="/"
+            className={`sidebar-link ${isActive('/') && !isActive('/capture-logs') ? 'active' : ''}`}
+            onClick={closeSidebar}
+          >
+            <BarChart3 size={20} />
+            <span>Dashboard</span>
+          </Link>
+          <Link
+            to="/capture-logs"
+            className={`sidebar-link ${isActive('/capture-logs') ? 'active' : ''}`}
+            onClick={closeSidebar}
+          >
+            <ClipboardList size={20} />
+            <span>Capture Logs</span>
+          </Link>
+        </nav>
       </div>
-    </nav>
+
+      {/* Sidebar Overlay */}
+      {sidebarOpen && <div className="sidebar-overlay" onClick={closeSidebar}></div>}
+    </>
   );
 }
 
@@ -70,15 +104,15 @@ function AppContent() {
             path="/"
             element={
               <ProtectedRoute>
-                <CaptureLogs />
+                <Dashboard />
               </ProtectedRoute>
             }
           />
           <Route
-            path="/actions"
+            path="/capture-logs"
             element={
               <ProtectedRoute>
-                <MyActions />
+                <CaptureLogs />
               </ProtectedRoute>
             }
           />

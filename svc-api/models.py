@@ -10,6 +10,13 @@ class QualityStatus(str, Enum):
     POOR = "POOR"
 
 
+class ScanStatus(str, Enum):
+    PENDING = "pending"
+    PROCESSING = "processing"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
 class ActionType(str, Enum):
     RESTOCK = "RESTOCK"
     MOVE = "MOVE"
@@ -80,6 +87,11 @@ class Scan(BaseModel):
     recommendations: Optional[List[Recommendation]] = None
     total_detections: int
     total_violations: int
+    # Async processing fields
+    processing_status: Optional[ScanStatus] = ScanStatus.COMPLETED  # Default to COMPLETED for backward compatibility
+    task_id: Optional[str] = None  # Celery task ID
+    progress: Optional[int] = 100  # 0-100, default to 100 for completed
+    error_message: Optional[str] = None  # Error details if failed
 
 
 # Action model

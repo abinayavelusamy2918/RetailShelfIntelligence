@@ -1,8 +1,16 @@
-import axios, { AxiosInstance } from 'axios';
+import axios, { AxiosInstance, InternalAxiosRequestConfig } from 'axios';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_CONFIG, API_ENDPOINTS } from '../config/api';
+
+const AUTH_KEYS = {
+  ACCESS_TOKEN: '@access_token',
+  REFRESH_TOKEN: '@refresh_token',
+};
 
 class ApiService {
   private client: AxiosInstance;
+  private isRefreshing = false;
+  private refreshSubscribers: ((token: string) => void)[] = [];
 
   constructor() {
     this.client = axios.create({
@@ -12,6 +20,96 @@ class ApiService {
         'Content-Type': 'application/json',
       },
     });
+
+    // Request interceptor to add Authorization header
+    this.client.interceptors.request.use(
+      async (config: InternalAxiosRequestConfig) => {
+        const token = await AsyncStorage.getItem(AUTH_KEYS.ACCESS_TOKEN);
+        console.log('[API] Request interceptor:', {
+          url: config.url,
+          hasToken: !!token,
+          tokenPreview: token ? token.substring(0, 20) + '...' : 'none'
+        });
+        if (token && config.headers) {
+          config.headers.Authorization = `Bearer ${token}`;
+        }
+        return config;
+      },
+      (error) => {
+        return Promise.reject(error);
+      }
+    );
+
+    // Response interceptor to handle 401 errors and refresh tokens
+    this.client.interceptors.response.use(
+      (response) => response,
+      async (error) => {
+        const originalRequest = error.config;
+
+        // If error is 401 and we haven't tried to refresh yet
+        if (error.response?.status === 401 && !originalRequest._retry) {
+          if (this.isRefreshing) {
+            // If already refreshing, queue this request
+            return new Promise((resolve) => {
+              this.refreshSubscribers.push((token: string) => {
+                originalRequest.headers.Authorization = `Bearer ${token}`;
+                resolve(this.client(originalRequest));
+              });
+            });
+          }
+
+          originalRequest._retry = true;
+          this.isRefreshing = true;
+
+          try {
+            const refreshToken = await AsyncStorage.getItem(AUTH_KEYS.REFRESH_TOKEN);
+
+            if (!refreshToken) {
+              throw new Error('Session expired. Please recapture the shelf image.');
+            }
+
+            // Call refresh endpoint
+            const response = await axios.post(
+              `${API_CONFIG.METADATA_URL}/auth/refresh`,
+              {},
+              {
+                headers: {
+                  Authorization: `Bearer ${refreshToken}`,
+                },
+              }
+            );
+
+            const { access_token } = response.data;
+
+            // Store new access token
+            await AsyncStorage.setItem(AUTH_KEYS.ACCESS_TOKEN, access_token);
+
+            // Update all queued requests with new token
+            this.refreshSubscribers.forEach((callback) => callback(access_token));
+            this.refreshSubscribers = [];
+
+            // Retry original request with new token
+            originalRequest.headers.Authorization = `Bearer ${access_token}`;
+            return this.client(originalRequest);
+          } catch (refreshError: any) {
+            // Refresh failed - clear tokens and redirect to login
+            await AsyncStorage.multiRemove([
+              AUTH_KEYS.ACCESS_TOKEN,
+              AUTH_KEYS.REFRESH_TOKEN,
+              '@user_data',
+            ]);
+
+            // Return user-friendly error message
+            const userFriendlyError = new Error('Session expired. Please recapture the shelf image.');
+            return Promise.reject(userFriendlyError);
+          } finally {
+            this.isRefreshing = false;
+          }
+        }
+
+        return Promise.reject(error);
+      }
+    );
   }
 
   async checkHealth(): Promise<boolean> {
@@ -26,8 +124,7 @@ class ApiService {
 
   async uploadImage(
     uri: string,
-    storeId: string,
-    aisle: string,
+    photos: string,
     timestamp: string
   ): Promise<{ success: boolean; scanId?: string; message?: string }> {
     try {
@@ -38,46 +135,81 @@ class ApiService {
       const file = {
         uri: uri,
         type: 'image/jpeg',
-        name: `shelf_${storeId}_${Date.now()}.jpg`,
+        name: `shelf_${Date.now()}.jpg`,
       } as any;
 
       formData.append('file', file);
-      formData.append('store_id', storeId);
-      formData.append('aisle', aisle);
+      formData.append('photos', photos);  // Category name
       formData.append('timestamp', timestamp);
 
-      console.log('📤 Uploading to:', API_CONFIG.BASE_URL + API_ENDPOINTS.UPLOAD_IMAGE);
-      console.log('📦 FormData:', { storeId, aisle, timestamp, uri: uri.substring(0, 50) + '...' });
+      console.log('[UPLOAD] Uploading to:', API_CONFIG.BASE_URL + API_ENDPOINTS.UPLOAD_IMAGE);
+      console.log('[UPLOAD] FormData params (NOT including file):', { photos, timestamp });
+      console.log('[UPLOAD] Image URI:', uri.substring(0, 50) + '...');
+
+      // Get token manually - interceptor doesn't work with FormData in React Native
+      const token = await AsyncStorage.getItem(AUTH_KEYS.ACCESS_TOKEN);
+      console.log('[UPLOAD] Token available:', !!token, token ? token.substring(0, 20) + '...' : 'none');
 
       const response = await this.client.post(
         API_ENDPOINTS.UPLOAD_IMAGE,
         formData,
         {
           headers: {
-            'Content-Type': 'multipart/form-data',
+            // Don't set Content-Type - let Axios set it with the boundary
+            Authorization: token ? `Bearer ${token}` : '',
+          },
+          transformRequest: (data, headers) => {
+            // Let the browser/React Native handle FormData encoding
+            return data;
           },
         }
       );
 
-      console.log('✅ Upload response status:', response.status);
-      console.log('✅ Upload response data:', response.data);
+      console.log('[SUCCESS] Upload response status:', response.status);
+      console.log('[SUCCESS] Upload response data:', JSON.stringify(response.data, null, 2));
 
       return {
         success: true,
-        scanId: response.data.scan_id || response.data.id,
+        scanId: response.data.scan_id || response.data.scanId || response.data.id,
+        scan_id: response.data.scan_id || response.data.scanId || response.data.id,
         message: response.data.message || 'Upload successful',
       };
     } catch (error: any) {
-      console.error('❌ Upload failed - Error details:', {
+      // Enhanced error logging for debugging 401 errors
+      console.error('[ERROR] Upload failed - Full error details:', {
         message: error.message,
         status: error.response?.status,
         statusText: error.response?.statusText,
-        data: error.response?.data,
+        responseData: error.response?.data,
         url: error.config?.url,
+        hasAuthHeader: !!error.config?.headers?.Authorization,
+        authHeaderPreview: error.config?.headers?.Authorization?.substring(0, 20) + '...',
       });
+
+      // Extract error message
+      let errorMessage = 'Upload failed';
+
+      if (error.response?.status === 401) {
+        errorMessage = error.response?.data?.detail || 'Unauthorized - Login expired';
+        console.error('[AUTH ERROR] 401 Unauthorized:', errorMessage);
+      } else if (error.response?.status === 422) {
+        // Validation error - detail is an array of error objects
+        const detail = error.response?.data?.detail;
+        if (Array.isArray(detail)) {
+          console.error('[VALIDATION ERROR] 422 Validation errors:', JSON.stringify(detail, null, 2));
+          errorMessage = `Validation error: ${detail.map((e: any) => `${e.loc?.join('.')} - ${e.msg}`).join(', ')}`;
+        } else {
+          errorMessage = typeof detail === 'string' ? detail : JSON.stringify(detail);
+        }
+      } else if (error.response?.data?.detail) {
+        errorMessage = error.response.data.detail;
+      } else if (error.message) {
+        errorMessage = error.message;
+      }
+
       return {
         success: false,
-        message: error.response?.data?.detail || error.message || 'Upload failed',
+        message: errorMessage,
       };
     }
   }
@@ -138,7 +270,7 @@ class ApiService {
           headers: {
             'Content-Type': 'multipart/form-data',
           },
-          timeout: 5000, // Short timeout for real-time checks
+          timeout: 30000, // Increased timeout for quality checks
         }
       );
 
@@ -152,6 +284,47 @@ class ApiService {
         success: false,
         message: error.message || 'Quality check failed',
       };
+    }
+  }
+
+  async getStores(): Promise<any> {
+    try {
+      const response = await this.client.get(API_ENDPOINTS.GET_STORES);
+      return response.data;
+    } catch (error) {
+      console.error('Failed to get stores:', error);
+      throw error;
+    }
+  }
+
+  async getScans(params?: {
+    store_id?: string;
+    from?: string;
+    to?: string;
+    category?: string;
+  }): Promise<any> {
+    try {
+      const response = await this.client.get(API_ENDPOINTS.GET_SCANS, { params });
+      return response.data;
+    } catch (error) {
+      console.error('Failed to get scans:', error);
+      throw error;
+    }
+  }
+
+  async getCategories(storeId: string): Promise<string[]> {
+    try {
+      const response = await axios.get(
+        `${API_CONFIG.METADATA_URL}${API_ENDPOINTS.GET_CATEGORIES}`,
+        {
+          params: { store_id: storeId },
+        }
+      );
+      return response.data;
+    } catch (error) {
+      console.error('Failed to get categories:', error);
+      // Return default categories if API fails
+      return ['Cereals', 'Snacks', 'Beverages', 'Dairy', 'Eggs'];
     }
   }
 }

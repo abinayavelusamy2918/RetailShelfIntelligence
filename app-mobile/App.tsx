@@ -18,14 +18,14 @@ const TabIcon = ({ label, color }: { label: string; color: string }) => (
 );
 
 function AppContent() {
-  const { storeId, isLoading } = useStore();
+  const { isAuthenticated, isLoading } = useStore();
   const [showLogin, setShowLogin] = useState(true);
 
   useEffect(() => {
     if (!isLoading) {
-      setShowLogin(!storeId);
+      setShowLogin(!isAuthenticated);
     }
-  }, [storeId, isLoading]);
+  }, [isAuthenticated, isLoading]);
 
   if (isLoading) {
     return (

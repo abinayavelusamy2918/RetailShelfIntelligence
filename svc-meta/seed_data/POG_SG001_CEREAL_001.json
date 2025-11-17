@@ -2,7 +2,8 @@
   "planogram_id": "POG_SG001_CEREAL_001",
   "shelf_id": "SHELF_SN_A1",
   "slots": [
-    { "slot_id": "ROW1_COL2", "row_number": 1, "column_number": 1, "expected_sku": "13220513" },
+    { "slot_id": "ROW1_COL1", "row_number": 1, "column_number": 1, "expected_sku": "13220513" },
+    { "slot_id": "ROW1_COL2", "row_number": 1, "column_number": 2, "expected_sku": "13220512" },
     { "slot_id": "ROW1_COL3", "row_number": 1, "column_number": 3, "expected_sku": "13220514" },
     { "slot_id": "ROW1_COL4", "row_number": 1, "column_number": 4, "expected_sku": "12620717" },
     { "slot_id": "ROW1_COL5", "row_number": 1, "column_number": 5, "expected_sku": "12620098" },
@@ -11,7 +12,6 @@
     { "slot_id": "ROW2_COL3", "row_number": 2, "column_number": 3, "expected_sku": "13020957" },
     { "slot_id": "ROW2_COL4", "row_number": 2, "column_number": 4, "expected_sku": "13224255" },
     { "slot_id": "ROW2_COL5", "row_number": 2, "column_number": 5, "expected_sku": "13021288" },
-    { "slot_id": "ROW1_COL1", "row_number": 1, "column_number": 2, "expected_sku": "13220512" },
     { "slot_id": "ROW2_COL6", "row_number": 2, "column_number": 6, "expected_sku": "13021288" }
   ]
 }

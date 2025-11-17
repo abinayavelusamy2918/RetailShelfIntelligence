@@ -212,3 +212,64 @@ class StorePlanogramQuery(BaseModel):
     planogram_id: str
     effective_from: date
     effective_to: Optional[date] = None
+
+
+# User role enum
+class UserRole(str, Enum):
+    STORE_STAFF = "store_staff"
+    STORE_MANAGER = "store_manager"
+    REGIONAL_MANAGER = "regional_manager"
+
+
+# User models
+class UserBase(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    name: str = Field(..., min_length=1, max_length=200)
+    role: UserRole
+    store_ids: List[str] = Field(default_factory=list, description="List of store IDs user has access to")
+    is_active: bool = True
+
+
+class User(UserBase):
+    user_id: str
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class UserCreate(UserBase):
+    password: str = Field(..., min_length=8, max_length=100)
+
+
+class UserUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=200)
+    role: Optional[UserRole] = None
+    store_ids: Optional[List[str]] = None
+    is_active: Optional[bool] = None
+    password: Optional[str] = Field(None, min_length=8, max_length=100)
+
+
+# Authentication models
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=255)
+    password: str = Field(..., min_length=1, max_length=100)
+
+
+class LoginResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    user: User
+
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str
+
+
+class TokenData(BaseModel):
+    user_id: str
+    email: str
+    role: str
+    store_ids: List[str]

@@ -251,7 +251,7 @@ class PlanogramChecker:
             if row_num in rows_detected:
                 detected_sequence = [d['sku'] for d in rows_detected[row_num] if d['sku'] != 'UNKNOWN']
 
-            logger.debug(f"Row {row_num} - Expected: {expected_sequence}, Detected: {detected_sequence}")
+            logger.info(f"🔍 Row {row_num} - Expected: {expected_sequence}, Detected: {detected_sequence}")
 
             # Detect order violations using Longest Common Subsequence (LCS) approach
             # If detected order has same relative sequence (ignoring gaps), it's OK

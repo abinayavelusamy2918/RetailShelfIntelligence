@@ -61,6 +61,36 @@ services:
       - retail-network
     restart: unless-stopped
 
+  # Celery Worker for Async Image Processing
+  celery-worker:
+    build:
+      context: ../svc-api
+      dockerfile: Dockerfile
+    container_name: retail-shelf-celery-worker
+    command: celery -A celery_app worker --loglevel=info --concurrency=2
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-retail_user}:${POSTGRES_PASSWORD:-retail_pass}@postgres:5432/${POSTGRES_DB:-retail_shelf}
+      REDIS_URL: redis://redis:6379
+      CV_SERVICE_URL: http://svc-cv:8001
+      RULES_SERVICE_URL: http://svc-rules:8002
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      svc-cv:
+        condition: service_started
+    volumes:
+      - ../svc-api:/app
+      - ../data:/data
+    networks:
+      - retail-network
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
   # Computer Vision Service
   svc-cv:
     build:

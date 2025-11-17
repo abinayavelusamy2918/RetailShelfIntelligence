@@ -11,9 +11,12 @@ import {
   Modal,
   TextInput,
   Animated,
+  ScrollView,
 } from 'react-native';
+import { Picker } from '@react-native-picker/picker';
 import { CameraView, CameraType, useCameraPermissions, FlashMode } from 'expo-camera';
 import { StatusBar } from 'expo-status-bar';
+import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -22,6 +25,7 @@ import { useStore } from '../context/StoreContext';
 import ApiService from '../services/api';
 import { addPendingUpload, addToHistory, getPendingUploads, removePendingUpload } from '../services/storage';
 import { quickQualityCheck, QualityResult } from '../services/imageQuality';
+import UploadQueue from '../services/uploadQueue';
 
 const { width, height } = Dimensions.get('window');
 
@@ -35,10 +39,6 @@ function CameraScreen({ navigation }: CameraScreenProps) {
   const [flash, setFlash] = useState<FlashMode>('off');
   const [torchOn, setTorchOn] = useState(false);
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
-  const [aisle, setAisle] = useState('A1');
-  const [isUploading, setIsUploading] = useState(false);
-  const [showAisleModal, setShowAisleModal] = useState(false);
-  const [pendingCount, setPendingCount] = useState(0);
   const [qualityResult, setQualityResult] = useState<QualityResult | null>(null);
   const [goodQualityDuration, setGoodQualityDuration] = useState(0);
   const [autoCapturing, setAutoCapturing] = useState(false);
@@ -69,21 +69,42 @@ function CameraScreen({ navigation }: CameraScreenProps) {
   const cameraRef = useRef<CameraView>(null);
   const { storeId } = useStore();
   const pulseAnim = useRef(new Animated.Value(1)).current;
+  const [categories, setCategories] = useState<string[]>([]);
+  const [selectedCategory, setSelectedCategory] = useState<string>('Cereals'); // Default to Cereals
 
   useEffect(() => {
-    loadPendingCount();
-    // Check for connectivity and auto-sync every 30 seconds
-    const syncInterval = setInterval(autoSyncPendingUploads, 30000);
-    // Also sync immediately on mount
-    autoSyncPendingUploads();
+    // Start upload queue auto-sync
+    const syncInterval = UploadQueue.startAutoSync(30000);
 
-    return () => clearInterval(syncInterval);
+    return () => {
+      clearInterval(syncInterval);
+    };
   }, []);
 
-  const loadPendingCount = async () => {
-    const pending = await getPendingUploads();
-    setPendingCount(pending.length);
-  };
+  // Fetch categories for the store
+  useEffect(() => {
+    const fetchCategories = async () => {
+      if (!storeId) {
+        console.log('[CAMERA] No storeId, skipping category fetch');
+        return;
+      }
+
+      try {
+        console.log(`[CAMERA] Fetching categories for store: ${storeId}`);
+        const cats = await ApiService.getCategories(storeId);
+        console.log(`[SUCCESS] Received categories:`, cats);
+        setCategories(cats);
+        if (cats.length > 0) {
+          setSelectedCategory(cats[0]); // Set first category as default
+          console.log(`[SUCCESS] Selected default category: ${cats[0]}`);
+        }
+      } catch (error) {
+        console.error('[ERROR] Failed to fetch categories:', error);
+      }
+    };
+
+    fetchCategories();
+  }, [storeId]);
 
   // Check quality when entering preview mode
   useEffect(() => {
@@ -93,12 +114,12 @@ function CameraScreen({ navigation }: CameraScreenProps) {
     }
 
     const checkPreviewQuality = async () => {
-      console.log('📸 Checking captured image quality for preview...');
-      console.log('📸 Image URI:', capturedImage);
+      console.log('[CAMERA] Checking captured image quality for preview...');
+      console.log('[CAMERA] Image URI:', capturedImage);
 
       try {
         const result = await ApiService.checkImageQuality(capturedImage);
-        console.log('📸 API result:', JSON.stringify(result, null, 2));
+        console.log('[CAMERA] API result:', JSON.stringify(result, null, 2));
 
         if (result.success && result.quality) {
           // Check if API returns the new format (with metrics object)
@@ -145,13 +166,13 @@ function CameraScreen({ navigation }: CameraScreenProps) {
               message,
               color,
             });
-            console.log('✅ Preview quality set:', status);
+            console.log('[SUCCESS] Preview quality set:', status);
           } else if ((result.quality as any).status) {
             // Old format - use directly
             setPreviewQuality(result.quality);
-            console.log('✅ Preview quality set:', result.quality.status);
+            console.log('[SUCCESS] Preview quality set:', result.quality.status);
           } else {
-            console.log('❌ Unknown quality format');
+            console.log('[ERROR] Unknown quality format');
             setPreviewQuality({
               brightness: 0,
               blur: 0,
@@ -162,8 +183,8 @@ function CameraScreen({ navigation }: CameraScreenProps) {
             });
           }
         } else {
-          console.log('❌ Preview quality check failed - no quality data');
-          console.log('   Result:', JSON.stringify(result, null, 2));
+          console.log('[ERROR] Preview quality check failed - no quality data');
+          console.log('[ERROR] Result:', JSON.stringify(result, null, 2));
           // Set a fallback quality result
           setPreviewQuality({
             brightness: 0,
@@ -175,7 +196,7 @@ function CameraScreen({ navigation }: CameraScreenProps) {
           });
         }
       } catch (error: any) {
-        console.error('❌ Preview quality check error:', error.message);
+        console.error('[ERROR] Preview quality check error:', error.message);
         // Set a fallback quality result
         setPreviewQuality({
           brightness: 0,
@@ -208,8 +229,7 @@ function CameraScreen({ navigation }: CameraScreenProps) {
         try {
           const result = await ApiService.uploadImage(
             upload.uri,
-            upload.storeId,
-            upload.aisle,
+            selectedCategory || upload.photos || 'Cereals',
             upload.timestamp
           );
 
@@ -220,14 +240,15 @@ function CameraScreen({ navigation }: CameraScreenProps) {
             // Update history status to success
             await addToHistory({
               id: upload.id,
-              storeId: upload.storeId,
-              aisle: upload.aisle,
+              storeId: storeId,  // Use current user's store ID
+              photos: selectedCategory || upload.photos || 'Cereals',
               timestamp: upload.timestamp,
               scanId: result.scanId,
               status: 'success',
+              imageUri: upload.uri,
             });
 
-            console.log(`✅ Auto-synced: ${upload.id}`);
+            console.log(`[SUCCESS] Auto-synced: ${upload.id}`);
           }
         } catch (error) {
           console.error(`Failed to sync ${upload.id}:`, error);
@@ -285,30 +306,31 @@ function CameraScreen({ navigation }: CameraScreenProps) {
             glare = 0; // API doesn't return glare yet
 
             status = 'good';
-            message = 'Image quality is good';
-            color = '#4CAF50';
+            message = ''; // No message for good quality
+            color = '#5C9B6D'; // Muted green
 
             if (!ok) {
               if (issues.includes('too_dark') || issues.includes('low_brightness')) {
                 status = 'poor';
                 message = 'Too dark — Turn on torch';
-                color = '#F44336';
+                color = '#D97070'; // Softer coral/red
               } else if (issues.includes('too_bright')) {
                 status = 'poor';
                 message = 'Too bright — Reduce lighting';
-                color = '#F44336';
+                color = '#D97070'; // Softer coral/red
               } else if (issues.includes('too_blurry')) {
                 status = 'poor';
                 message = 'Hold steady — Image is blurry';
-                color = '#F44336';
+                color = '#D97070'; // Softer coral/red
               } else if (issues.includes('low_coverage')) {
+                // Low coverage is fair quality - allow capture, don't show warning
                 status = 'fair';
-                message = 'Move closer — Frame incomplete';
-                color = '#FF9800';
+                message = ''; // No message for fair quality
+                color = '#E6A84E'; // Muted amber
               } else {
                 status = 'fair';
-                message = 'Adjust position';
-                color = '#FF9800';
+                message = ''; // No message for fair quality
+                color = '#E6A84E'; // Muted amber
               }
             }
 
@@ -346,11 +368,15 @@ function CameraScreen({ navigation }: CameraScreenProps) {
 
           // Track good quality duration for auto-capture
           if (status === 'good') {
-            setGoodQualityDuration(prev => prev + 1000);
+            setGoodQualityDuration(prev => prev + 500);
             setPoorQualityDuration(0);
           } else {
             setGoodQualityDuration(0);
-            setPoorQualityDuration(prev => prev + 1000);
+            if (status === 'poor') {
+              setPoorQualityDuration(prev => prev + 500);
+            } else {
+              setPoorQualityDuration(0);
+            }
           }
         } else {
           console.log('Quality check failed, using fallback');
@@ -386,8 +412,8 @@ function CameraScreen({ navigation }: CameraScreenProps) {
       }
     };
 
-    // Start quality checking every 1 second
-    qualityCheckInterval = setInterval(checkQuality, 1000);
+    // Start quality checking every 500ms for more responsive feedback
+    qualityCheckInterval = setInterval(checkQuality, 500);
     checkQuality(); // Check immediately
 
     return () => {
@@ -533,15 +559,15 @@ function CameraScreen({ navigation }: CameraScreenProps) {
             if (thresholds) {
               // Brightness check
               const brightnessPass = brightness >= thresholds.brightness_min && brightness <= thresholds.brightness_max;
-              detailsMessage += `${brightnessPass ? '✅' : '❌'} Brightness: ${brightness.toFixed(1)} (need ${thresholds.brightness_min}-${thresholds.brightness_max})\n`;
+              detailsMessage += `${brightnessPass ? '[PASS]' : '[FAIL]'} Brightness: ${brightness.toFixed(1)} (need ${thresholds.brightness_min}-${thresholds.brightness_max})\n`;
 
               // Blur check
               const blurPass = blur >= thresholds.blur_min;
-              detailsMessage += `${blurPass ? '✅' : '❌'} Sharpness: ${blur.toFixed(1)} (need ${thresholds.blur_min}+)\n`;
+              detailsMessage += `${blurPass ? '[PASS]' : '[FAIL]'} Sharpness: ${blur.toFixed(1)} (need ${thresholds.blur_min}+)\n`;
 
               // Glare check
               const glarePass = glare <= thresholds.glare_max;
-              detailsMessage += `${glarePass ? '✅' : '❌'} Glare: ${glare.toFixed(1)} (max ${thresholds.glare_max})\n`;
+              detailsMessage += `${glarePass ? '[PASS]' : '[FAIL]'} Glare: ${glare.toFixed(1)} (max ${thresholds.glare_max})\n`;
             }
 
             detailsMessage += '\nDo you want to use this image anyway?';
@@ -588,80 +614,45 @@ function CameraScreen({ navigation }: CameraScreenProps) {
     }
   };
 
-  const uploadImage = async () => {
+  const uploadImage = () => {
     if (!capturedImage || !storeId) return;
 
-    setIsUploading(true);
-    const timestamp = new Date().toISOString();
+    // Use local timezone instead of UTC - format as ISO but without converting to UTC
+    const now = new Date();
+    const timestamp = new Date(now.getTime() - (now.getTimezoneOffset() * 60000)).toISOString();
+    const imageUriToUpload = capturedImage; // Capture the value before clearing
 
-    try {
-      // Check if online
-      const isOnline = await ApiService.checkHealth();
+    // CRITICAL: Clear preview IMMEDIATELY - this must be synchronous
+    // We do this BEFORE any async operations
+    setCapturedImage(null);
+    setPreviewQuality(null);
 
-      if (isOnline) {
-        // Upload directly
-        const result = await ApiService.uploadImage(
-          capturedImage,
-          storeId,
-          aisle,
-          timestamp
-        );
+    // Show brief success feedback
+    Alert.alert(
+      'Uploaded',
+      'Processing in background',
+      [{ text: 'OK' }],
+      { cancelable: true }
+    );
 
-        if (result.success) {
-          // Add to history
-          await addToHistory({
-            id: result.scanId || Date.now().toString(),
-            storeId,
-            aisle,
-            timestamp,
-            scanId: result.scanId,
-            status: 'success',
-          });
+    // Queue upload in background (completely non-blocking)
+    const categoryToSave = selectedCategory || 'Cereals';
+    console.log(`[CAMERA] Uploading image with category: ${categoryToSave}`);
 
-          Alert.alert(
-            'Upload Successful',
-            `Scan ID: ${result.scanId || 'N/A'}\nStore: ${storeId}\nAisle: ${aisle}`,
-            [{ text: 'OK', onPress: () => setCapturedImage(null) }]
-          );
-        } else {
-          throw new Error(result.message || 'Upload failed');
-        }
-      } else {
-        // Save for later upload
-        const uploadId = `upload_${Date.now()}`;
+    UploadQueue.addToQueue(
+      imageUriToUpload,
+      categoryToSave,
+      timestamp,
+      'normal' // priority
+    ).then((uploadId) => {
+      console.log(`[SUCCESS] Image queued successfully with ID: ${uploadId}, category: ${categoryToSave}`);
+      // NOTE: We no longer add to old history system - UploadQueue is the single source of truth
+    }).catch((error) => {
+      console.error('Queue error:', error);
+      Alert.alert('Error', 'Failed to queue upload. Please try again.');
+    });
 
-        // Store the original URI for offline upload
-        // React Native will keep the image accessible
-        await addPendingUpload({
-          id: uploadId,
-          uri: capturedImage,
-          storeId,
-          aisle,
-          timestamp,
-        });
-
-        await addToHistory({
-          id: uploadId,
-          storeId,
-          aisle,
-          timestamp,
-          status: 'pending',
-        });
-
-        setPendingCount(prev => prev + 1);
-
-        Alert.alert(
-          'Saved Offline',
-          'Image saved locally and will be uploaded when connection is available.',
-          [{ text: 'OK', onPress: () => setCapturedImage(null) }]
-        );
-      }
-    } catch (error: any) {
-      console.error('Upload error:', error);
-      Alert.alert('Error', error.message || 'Failed to upload image');
-    } finally {
-      setIsUploading(false);
-    }
+    // User can now take next photo immediately!
   };
 
   const toggleTorch = () => {
@@ -697,7 +688,7 @@ function CameraScreen({ navigation }: CameraScreenProps) {
         <View style={styles.previewOverlay}>
           <View style={styles.infoContainer}>
             <Text style={styles.infoText}>Store: {storeId}</Text>
-            <Text style={styles.infoText}>Aisle: {aisle}</Text>
+            <Text style={styles.infoText}>Source: Camera</Text>
             <Text style={styles.infoText}>{format(new Date(), 'PPpp')}</Text>
           </View>
 
@@ -720,26 +711,51 @@ function CameraScreen({ navigation }: CameraScreenProps) {
                 {previewQuality.thresholds ? (
                   <>
                     {/* Brightness Check */}
-                    <Text style={{ color: '#FFF', fontSize: 11, marginBottom: 4 }}>
-                      {previewQuality.brightness >= previewQuality.thresholds.brightness_min &&
-                       previewQuality.brightness <= previewQuality.thresholds.brightness_max ? '✅' : '❌'}
-                      {' '}Brightness: {previewQuality.brightness.toFixed(1)}
-                      / {previewQuality.thresholds.brightness_min}-{previewQuality.thresholds.brightness_max}
-                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+                      <Ionicons
+                        name={previewQuality.brightness >= previewQuality.thresholds.brightness_min &&
+                              previewQuality.brightness <= previewQuality.thresholds.brightness_max ?
+                              "checkmark-circle" : "close-circle"}
+                        size={14}
+                        color={previewQuality.brightness >= previewQuality.thresholds.brightness_min &&
+                               previewQuality.brightness <= previewQuality.thresholds.brightness_max ?
+                               "#4CAF50" : "#F44336"}
+                      />
+                      <Text style={{ color: '#FFF', fontSize: 11, marginLeft: 4 }}>
+                        Brightness: {previewQuality.brightness.toFixed(1)}
+                        / {previewQuality.thresholds.brightness_min}-{previewQuality.thresholds.brightness_max}
+                      </Text>
+                    </View>
 
                     {/* Blur Check */}
-                    <Text style={{ color: '#FFF', fontSize: 11, marginBottom: 4 }}>
-                      {previewQuality.blur >= previewQuality.thresholds.blur_min ? '✅' : '❌'}
-                      {' '}Sharpness: {previewQuality.blur.toFixed(1)}
-                      / {previewQuality.thresholds.blur_min}+
-                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+                      <Ionicons
+                        name={previewQuality.blur >= previewQuality.thresholds.blur_min ?
+                              "checkmark-circle" : "close-circle"}
+                        size={14}
+                        color={previewQuality.blur >= previewQuality.thresholds.blur_min ?
+                               "#4CAF50" : "#F44336"}
+                      />
+                      <Text style={{ color: '#FFF', fontSize: 11, marginLeft: 4 }}>
+                        Sharpness: {previewQuality.blur.toFixed(1)}
+                        / {previewQuality.thresholds.blur_min}+
+                      </Text>
+                    </View>
 
                     {/* Glare Check */}
-                    <Text style={{ color: '#FFF', fontSize: 11, marginBottom: 4 }}>
-                      {previewQuality.glare <= previewQuality.thresholds.glare_max ? '✅' : '❌'}
-                      {' '}Glare: {previewQuality.glare.toFixed(1)}
-                      / {previewQuality.thresholds.glare_max} max
-                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+                      <Ionicons
+                        name={previewQuality.glare <= previewQuality.thresholds.glare_max ?
+                              "checkmark-circle" : "close-circle"}
+                        size={14}
+                        color={previewQuality.glare <= previewQuality.thresholds.glare_max ?
+                               "#4CAF50" : "#F44336"}
+                      />
+                      <Text style={{ color: '#FFF', fontSize: 11, marginLeft: 4 }}>
+                        Glare: {previewQuality.glare.toFixed(1)}
+                        / {previewQuality.thresholds.glare_max} max
+                      </Text>
+                    </View>
                   </>
                 ) : null}
 
@@ -768,7 +784,6 @@ function CameraScreen({ navigation }: CameraScreenProps) {
             <TouchableOpacity
               style={[styles.actionButton, styles.retakeButton]}
               onPress={retakePicture}
-              disabled={isUploading}
             >
               <Text style={styles.actionButtonText}>Retake</Text>
             </TouchableOpacity>
@@ -776,13 +791,8 @@ function CameraScreen({ navigation }: CameraScreenProps) {
             <TouchableOpacity
               style={[styles.actionButton, styles.uploadButton]}
               onPress={uploadImage}
-              disabled={isUploading}
             >
-              {isUploading ? (
-                <ActivityIndicator color="#fff" />
-              ) : (
-                <Text style={styles.actionButtonText}>Upload</Text>
-              )}
+              <Text style={styles.actionButtonText}>Upload</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -805,47 +815,45 @@ function CameraScreen({ navigation }: CameraScreenProps) {
       {/* All UI elements with absolute positioning */}
       {renderGridOverlay()}
 
-      <View style={styles.headerContainer}>
-        <View style={styles.infoBar}>
-          <Text style={styles.headerText}>Store: {storeId}</Text>
-          <Text style={styles.headerText}>Aisle: {aisle}</Text>
+      {/* Top Bar with Category */}
+      <View style={styles.topBar}>
+        {/* Quality Status - Top Left */}
+        <View style={[styles.qualityStatusBadge, {
+          backgroundColor: qualityResult?.color || '#4CAF50',
+        }]}>
+          <Text style={styles.qualityStatusText}>
+            {qualityResult?.status?.toUpperCase() || 'CHECKING'}
+          </Text>
         </View>
 
-        {pendingCount > 0 && (
-          <View style={styles.pendingBadge}>
-            <Text style={styles.pendingText}>{pendingCount} pending</Text>
+        {/* Category Selector - Top Right */}
+        {categories.length > 0 && (
+          <View style={styles.categoryContainerRight}>
+            <View style={styles.categoryButton}>
+              <Text style={styles.categoryButtonValue}>{selectedCategory}</Text>
+              {categories.length > 1 && <Text style={styles.categoryButtonArrow}>▼</Text>}
+            </View>
+            <Picker
+              selectedValue={selectedCategory}
+              onValueChange={(value) => {
+                console.log(`[CAMERA] Category selected: ${value}`);
+                setSelectedCategory(value);
+              }}
+              style={styles.categoryPickerOverlay}
+              itemStyle={styles.categoryPickerItem}
+            >
+              {categories.map((category) => (
+                <Picker.Item key={category} label={category} value={category} />
+              ))}
+            </Picker>
           </View>
         )}
       </View>
 
-      {/* Quality Indicator */}
+      {/* Consolidated Quality Metrics Panel */}
       <View style={{
         position: 'absolute',
-        top: 200,
-        left: 20,
-        right: 20,
-        backgroundColor: qualityResult?.color || '#4CAF50',
-        padding: 20,
-        borderRadius: 12,
-        zIndex: 9999,
-        elevation: 9999,
-        borderWidth: 3,
-        borderColor: 'rgba(255, 255, 255, 0.5)',
-      }}>
-        <Text style={{
-          color: '#FFFFFF',
-          fontSize: 16,
-          fontWeight: 'bold',
-          textAlign: 'center',
-        }}>
-          {qualityResult?.message || 'Checking quality...'}
-        </Text>
-      </View>
-
-      {/* Enhanced Debug Panel with Metric Comparisons */}
-      <View style={{
-        position: 'absolute',
-        top: 310,
+        top: 120,
         left: 20,
         right: 20,
         backgroundColor: 'rgba(0, 0, 0, 0.85)',
@@ -863,26 +871,51 @@ function CameraScreen({ navigation }: CameraScreenProps) {
         {thresholds && qualityResult ? (
           <>
             {/* Brightness Check */}
-            <Text style={{ color: '#FFF', fontSize: 11, marginBottom: 4 }}>
-              {qualityResult.metrics.brightness >= thresholds.brightness_min &&
-               qualityResult.metrics.brightness <= thresholds.brightness_max ? '✅' : '❌'}
-              Brightness: {qualityResult.metrics.brightness.toFixed(1)}
-              / {thresholds.brightness_min}-{thresholds.brightness_max}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+              <Ionicons
+                name={qualityResult.metrics.brightness >= thresholds.brightness_min &&
+                      qualityResult.metrics.brightness <= thresholds.brightness_max ?
+                      "checkmark-circle" : "close-circle"}
+                size={14}
+                color={qualityResult.metrics.brightness >= thresholds.brightness_min &&
+                       qualityResult.metrics.brightness <= thresholds.brightness_max ?
+                       "#4CAF50" : "#F44336"}
+              />
+              <Text style={{ color: '#FFF', fontSize: 11, marginLeft: 4 }}>
+                Brightness: {qualityResult.metrics.brightness.toFixed(1)}
+                / {thresholds.brightness_min}-{thresholds.brightness_max}
+              </Text>
+            </View>
 
             {/* Blur Check */}
-            <Text style={{ color: '#FFF', fontSize: 11, marginBottom: 4 }}>
-              {qualityResult.metrics.blur >= thresholds.blur_min ? '✅' : '❌'}
-              Blur: {qualityResult.metrics.blur.toFixed(1)}
-              / {thresholds.blur_min}+
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+              <Ionicons
+                name={qualityResult.metrics.blur >= thresholds.blur_min ?
+                      "checkmark-circle" : "close-circle"}
+                size={14}
+                color={qualityResult.metrics.blur >= thresholds.blur_min ?
+                       "#4CAF50" : "#F44336"}
+              />
+              <Text style={{ color: '#FFF', fontSize: 11, marginLeft: 4 }}>
+                Sharpness: {qualityResult.metrics.blur.toFixed(1)}
+                / {thresholds.blur_min}+
+              </Text>
+            </View>
 
             {/* Glare Check */}
-            <Text style={{ color: '#FFF', fontSize: 11, marginBottom: 4 }}>
-              {qualityResult.metrics.glare <= thresholds.glare_max ? '✅' : '❌'}
-              Glare: {qualityResult.metrics.glare.toFixed(1)}
-              / {thresholds.glare_max} max
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+              <Ionicons
+                name={qualityResult.metrics.glare <= thresholds.glare_max ?
+                      "checkmark-circle" : "close-circle"}
+                size={14}
+                color={qualityResult.metrics.glare <= thresholds.glare_max ?
+                       "#4CAF50" : "#F44336"}
+              />
+              <Text style={{ color: '#FFF', fontSize: 11, marginLeft: 4 }}>
+                Glare: {qualityResult.metrics.glare.toFixed(1)}
+                / {thresholds.glare_max} max
+              </Text>
+            </View>
           </>
         ) : (
           <Text style={{ color: '#FFF', fontSize: 11 }}>
@@ -890,14 +923,30 @@ function CameraScreen({ navigation }: CameraScreenProps) {
           </Text>
         )}
 
-        <View style={{ borderTopWidth: 1, borderTopColor: 'rgba(255, 255, 255, 0.2)', marginTop: 8, paddingTop: 8 }}>
-          <Text style={{ color: '#FFF', fontSize: 11 }}>
-            Overall: {qualityResult?.status?.toUpperCase() || 'CHECKING'}
-          </Text>
-          <Text style={{ color: '#FFF', fontSize: 11 }}>
-            Capture: {qualityResult?.status !== 'good' && !forceCapture ? 'DISABLED' : 'ENABLED'}
-          </Text>
-        </View>
+        {/* Status Messages in Debug Panel - Only show if there's a message */}
+        {qualityResult?.message && (
+          <View style={{ borderTopWidth: 1, borderTopColor: 'rgba(255, 255, 255, 0.2)', marginTop: 8, paddingTop: 8 }}>
+            <Text style={{
+              color: qualityResult?.status === 'good' ? '#4CAF50' :
+                     qualityResult?.status === 'fair' ? '#FF9800' : '#F44336',
+              fontSize: 11,
+              fontWeight: 'bold',
+              marginBottom: 4,
+            }}>
+              {qualityResult.message}
+            </Text>
+            <Text style={{ color: '#AAA', fontSize: 10 }}>
+              Capture: {qualityResult?.status === 'poor' && !forceCapture ? 'DISABLED' : 'ENABLED'}
+            </Text>
+            {poorQualityDuration >= 3000 && qualityResult?.status === 'poor' && (
+              <TouchableOpacity onPress={() => setForceCapture(true)} style={{ marginTop: 4 }}>
+                <Text style={{ color: '#FF9800', fontSize: 10, textDecorationLine: 'underline' }}>
+                  Tap to capture anyway (not recommended)
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
       </View>
 
       <View style={styles.controlsContainer}>
@@ -911,75 +960,27 @@ function CameraScreen({ navigation }: CameraScreenProps) {
         <TouchableOpacity
           style={[
             styles.captureButton,
-            qualityResult?.status !== 'good' && !forceCapture && styles.captureButtonDisabled
+            qualityResult?.status === 'poor' && !forceCapture && styles.captureButtonDisabled
           ]}
           onPress={takePicture}
-          disabled={qualityResult?.status !== 'good' && !forceCapture}
+          disabled={qualityResult?.status === 'poor' && !forceCapture}
         >
           <View style={[
             styles.captureButtonInner,
-            qualityResult?.status !== 'good' && !forceCapture && styles.captureButtonInnerDisabled
+            qualityResult?.status === 'poor' && !forceCapture && styles.captureButtonInnerDisabled
           ]} />
         </TouchableOpacity>
 
         <TouchableOpacity
           style={styles.controlButton}
-          onPress={() => setShowAisleModal(true)}
+          onPress={pickImage}
         >
           <View style={styles.iconCircle}>
-            <Text style={styles.controlIconText}>PIN</Text>
+            <Ionicons name="image" size={24} color="#fff" />
           </View>
-          <Text style={styles.controlLabel}>Aisle</Text>
+          <Text style={styles.controlLabel}>Photos</Text>
         </TouchableOpacity>
       </View>
-
-      {/* Force Capture Button (appears after 3 seconds of poor quality) */}
-      {poorQualityDuration >= 3000 && qualityResult?.status !== 'good' && (
-        <View style={styles.forceButtonContainer}>
-          <TouchableOpacity
-            style={styles.forceButton}
-            onPress={() => setForceCapture(true)}
-          >
-            <Text style={styles.forceButtonText}>
-              ⚠️ Capture Anyway (Not Recommended)
-            </Text>
-          </TouchableOpacity>
-        </View>
-      )}
-
-      {/* Photo Library Button */}
-      <View style={styles.bottomButtonContainer}>
-        <TouchableOpacity style={styles.libraryButton} onPress={pickImage}>
-          <Text style={styles.libraryButtonText}>Select from Library</Text>
-        </TouchableOpacity>
-      </View>
-
-      <Modal
-        visible={showAisleModal}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setShowAisleModal(false)}
-      >
-        <View style={styles.modalContainer}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Set Aisle Location</Text>
-            <TextInput
-              style={styles.input}
-              value={aisle}
-              onChangeText={setAisle}
-              placeholder="Enter aisle (e.g., A1, B2)"
-              autoCapitalize="characters"
-              autoCorrect={false}
-            />
-            <TouchableOpacity
-              style={styles.modalButton}
-              onPress={() => setShowAisleModal(false)}
-            >
-              <Text style={styles.modalButtonText}>Done</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 };
@@ -1049,6 +1050,74 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: 'bold',
     marginBottom: 5,
+  },
+  topBar: {
+    position: 'absolute',
+    top: 50,
+    left: 20,
+    right: 20,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    zIndex: 100,
+  },
+  qualityStatusBadge: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: 'rgba(255, 255, 255, 0.5)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 5,
+  },
+  qualityStatusText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+  categoryContainerRight: {
+    height: 50,
+    minWidth: 150,
+  },
+  categoryButton: {
+    backgroundColor: '#5A7FA0', // Muted slate blue
+    borderRadius: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 5,
+  },
+  categoryButtonValue: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: 'bold',
+    marginRight: 6,
+  },
+  categoryButtonArrow: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: 'bold',
+  },
+  categoryPickerOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    opacity: 0,
+  },
+  categoryPickerItem: {
+    fontSize: 18,
+    color: '#007AFF',
   },
   pendingBadge: {
     backgroundColor: '#FF9500',

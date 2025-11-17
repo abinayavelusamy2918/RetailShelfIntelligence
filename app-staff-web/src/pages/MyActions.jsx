@@ -1,5 +1,16 @@
 import { useState, useEffect } from 'react';
 import { actionsAPI } from '../services/api';
+import {
+  Circle,
+  Package,
+  ArrowLeftRight,
+  Trash2,
+  PlusCircle,
+  Tag,
+  Check,
+  CheckCircle,
+  Calendar
+} from 'lucide-react';
 import './MyActions.css';
 
 export default function MyActions() {
@@ -13,6 +24,8 @@ export default function MyActions() {
   const [priorityFilter, setPriorityFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('OPEN');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
 
   useEffect(() => {
     fetchActions();
@@ -20,7 +33,7 @@ export default function MyActions() {
     // Auto-refresh every 30 seconds
     const interval = setInterval(fetchActions, 30000);
     return () => clearInterval(interval);
-  }, [storeId, statusFilter]);
+  }, [storeId, statusFilter, fromDate, toDate]);
 
   const fetchActions = async () => {
     try {
@@ -31,6 +44,14 @@ export default function MyActions() {
         store_id: storeId,
         status: statusFilter,
       };
+
+      // Add date filters if set
+      if (fromDate) {
+        params.from_date = fromDate;
+      }
+      if (toDate) {
+        params.to_date = toDate;
+      }
 
       const data = await actionsAPI.getActions(params);
       setActions(data.actions || []);
@@ -101,6 +122,11 @@ export default function MyActions() {
     }
   };
 
+  const clearDateFilters = () => {
+    setFromDate('');
+    setToDate('');
+  };
+
   // Apply filters
   const filteredActions = actions.filter((action) => {
     if (priorityFilter && action.priority !== priorityFilter) return false;
@@ -110,9 +136,9 @@ export default function MyActions() {
 
   const getPriorityBadge = (priority) => {
     const badges = {
-      High: { icon: '🔴', class: 'badge-high' },
-      Medium: { icon: '🟡', class: 'badge-medium' },
-      Low: { icon: '🟢', class: 'badge-low' },
+      High: { icon: <Circle size={12} fill="currentColor" />, class: 'badge-high' },
+      Medium: { icon: <Circle size={12} fill="currentColor" />, class: 'badge-medium' },
+      Low: { icon: <Circle size={12} fill="currentColor" />, class: 'badge-low' },
     };
     const badge = badges[priority] || badges.Medium;
     return (
@@ -124,13 +150,19 @@ export default function MyActions() {
 
   const getActionTypeLabel = (type) => {
     const labels = {
-      RESTOCK: '📦 Restock',
-      MOVE: '↔️ Move',
-      REMOVE_OR_RELOCATE: '🗑️ Remove/Relocate',
-      ADD_FACINGS: '➕ Add Facings',
-      REPRINT_LABEL: '🏷️ Reprint Label',
+      RESTOCK: { icon: <Package size={16} />, text: 'Restock' },
+      MOVE: { icon: <ArrowLeftRight size={16} />, text: 'Move' },
+      REMOVE_OR_RELOCATE: { icon: <Trash2 size={16} />, text: 'Remove/Relocate' },
+      ADD_FACINGS: { icon: <PlusCircle size={16} />, text: 'Add Facings' },
+      REPRINT_LABEL: { icon: <Tag size={16} />, text: 'Reprint Label' },
     };
-    return labels[type] || type;
+    const label = labels[type] || { icon: null, text: type };
+    return (
+      <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+        {label.icon}
+        {label.text}
+      </span>
+    );
   };
 
   const getDueStatus = (dueBy) => {
@@ -214,10 +246,48 @@ export default function MyActions() {
             </select>
           </div>
 
+          <div className="filter-group">
+            <label htmlFor="fromDate">
+              <Calendar size={14} style={{ marginRight: '4px', display: 'inline' }} />
+              From Date
+            </label>
+            <input
+              type="date"
+              id="fromDate"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="filter-input"
+            />
+          </div>
+
+          <div className="filter-group">
+            <label htmlFor="toDate">
+              <Calendar size={14} style={{ marginRight: '4px', display: 'inline' }} />
+              To Date
+            </label>
+            <input
+              type="date"
+              id="toDate"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="filter-input"
+            />
+          </div>
+
+          {(fromDate || toDate) && (
+            <div className="filter-group">
+              <label>&nbsp;</label>
+              <button onClick={clearDateFilters} className="btn btn-secondary">
+                Clear Dates
+              </button>
+            </div>
+          )}
+
           {selectedIds.length > 0 && (
             <div className="filter-group bulk-actions">
               <button onClick={handleBulkComplete} className="btn btn-success">
-                ✓ Complete {selectedIds.length} Selected
+                <Check size={16} style={{ marginRight: '4px' }} />
+                Complete {selectedIds.length} Selected
               </button>
             </div>
           )}
@@ -236,7 +306,7 @@ export default function MyActions() {
       ) : filteredActions.length === 0 ? (
         <div className="card">
           <div className="empty-state">
-            <div className="empty-state-icon">✓</div>
+            <CheckCircle size={48} className="empty-state-icon" />
             <div className="empty-state-title">No actions right now</div>
             <div className="empty-state-description">
               Scan a shelf to get recommendations.
@@ -317,7 +387,8 @@ export default function MyActions() {
                     onClick={() => handleMarkComplete(action.action_id)}
                     className="btn btn-success btn-sm"
                   >
-                    ✓ Mark as Done
+                    <Check size={16} style={{ marginRight: '4px' }} />
+                    Mark as Done
                   </button>
                 </div>
               </div>
