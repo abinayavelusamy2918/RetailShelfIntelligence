@@ -70,7 +70,7 @@ class ApiService {
 
             // Call refresh endpoint
             const response = await axios.post(
-              `${API_CONFIG.METADATA_URL}/auth/refresh`,
+              `${API_CONFIG.BASE_URL}/auth/refresh`,
               {},
               {
                 headers: {
@@ -290,7 +290,7 @@ class ApiService {
   async getStores(): Promise<any> {
     try {
       const response = await axios.get(
-        `${API_CONFIG.METADATA_URL}${API_ENDPOINTS.GET_STORES}`
+        `${API_CONFIG.BASE_URL}${API_ENDPOINTS.GET_STORES}`
       );
       return response.data;
     } catch (error) {
@@ -306,13 +306,24 @@ class ApiService {
     category?: string;
   }): Promise<any> {
     try {
+      console.log('[API] getScans called with params:', params);
+      const response = await this.client.get(API_ENDPOINTS.GET_SCANS, { params });
+      console.log('[API] getScans response:', response.data);
+      return response.data;
+    } catch (error: any) {
+      console.error('[API] Failed to get scans:', error.message, error.response?.status);
+      throw error;
+    }
+  }
+
+  async getScanStatus(scanId: string): Promise<any> {
+    try {
       const response = await axios.get(
-        `${API_CONFIG.METADATA_URL}${API_ENDPOINTS.GET_SCANS}`,
-        { params }
+        `${API_CONFIG.BASE_URL}/api/scans/${scanId}`
       );
       return response.data;
     } catch (error) {
-      console.error('Failed to get scans:', error);
+      console.error('Failed to get scan status:', error);
       throw error;
     }
   }
@@ -320,7 +331,7 @@ class ApiService {
   async getCategories(storeId: string): Promise<string[]> {
     try {
       const response = await axios.get(
-        `${API_CONFIG.METADATA_URL}${API_ENDPOINTS.GET_CATEGORIES}`,
+        `${API_CONFIG.BASE_URL}${API_ENDPOINTS.GET_CATEGORIES}`,
         {
           params: { store_id: storeId },
         }
@@ -344,7 +355,7 @@ class ApiService {
   }): Promise<any> {
     try {
       const response = await axios.get(
-        `${API_CONFIG.METADATA_URL}${API_ENDPOINTS.GET_ACTIONS}`,
+        `${API_CONFIG.BASE_URL}${API_ENDPOINTS.GET_ACTIONS}`,
         { params }
       );
       return response.data;
@@ -364,7 +375,7 @@ class ApiService {
   }): Promise<any> {
     try {
       const response = await axios.get(
-        `${API_CONFIG.METADATA_URL}${API_ENDPOINTS.GET_ACTIONS_BY_DAY}`,
+        `${API_CONFIG.BASE_URL}${API_ENDPOINTS.GET_ACTIONS_BY_DAY}`,
         { params }
       );
       return response.data;
@@ -382,7 +393,7 @@ class ApiService {
   }): Promise<any> {
     try {
       const response = await axios.get(
-        `${API_CONFIG.METADATA_URL}${API_ENDPOINTS.GET_ACTIONS_BY_TYPE}`,
+        `${API_CONFIG.BASE_URL}${API_ENDPOINTS.GET_ACTIONS_BY_TYPE}`,
         { params }
       );
       return response.data;
@@ -399,7 +410,7 @@ class ApiService {
   }): Promise<any> {
     try {
       const response = await axios.get(
-        `${API_CONFIG.METADATA_URL}/analytics/compliance`,
+        `${API_CONFIG.BASE_URL}/analytics/compliance`,
         { params }
       );
       return response.data;
@@ -416,7 +427,7 @@ class ApiService {
   }): Promise<any> {
     try {
       const response = await axios.get(
-        `${API_CONFIG.METADATA_URL}/analytics/kpis`,
+        `${API_CONFIG.BASE_URL}/analytics/kpis`,
         { params }
       );
       return response.data;
@@ -433,12 +444,61 @@ class ApiService {
   }): Promise<any> {
     try {
       const response = await axios.get(
-        `${API_CONFIG.METADATA_URL}/analytics/actions-by-type`,
+        `${API_CONFIG.BASE_URL}/analytics/actions-by-type`,
         { params }
       );
       return response.data;
     } catch (error) {
       console.error('Failed to get analytics actions by type:', error);
+      throw error;
+    }
+  }
+
+  async getAnalyticsCompliance(params?: {
+    store_id?: string;
+    from_date?: string;
+    to_date?: string;
+  }): Promise<any> {
+    try {
+      const response = await axios.get(
+        `${API_CONFIG.BASE_URL}/analytics/compliance`,
+        { params }
+      );
+      return response.data;
+    } catch (error) {
+      console.error('Failed to get analytics compliance:', error);
+      throw error;
+    }
+  }
+
+  async getAnalyticsTrends(params?: {
+    days?: number;
+    store_id?: string;
+  }): Promise<any> {
+    try {
+      const response = await axios.get(
+        `${API_CONFIG.BASE_URL}/analytics/trends`,
+        { params }
+      );
+      return response.data;
+    } catch (error) {
+      console.error('Failed to get analytics trends:', error);
+      throw error;
+    }
+  }
+
+  async getAnalyticsStorePerformance(params?: {
+    from_date?: string;
+    to_date?: string;
+  }): Promise<any> {
+    try {
+      const response = await axios.get(
+        `${API_CONFIG.BASE_URL}/analytics/store-performance`,
+        { params }
+      );
+      return response.data;
+    } catch (error) {
+      console.error('Failed to get analytics store performance:', error);
       throw error;
     }
   }
@@ -449,7 +509,7 @@ class ApiService {
   ): Promise<any> {
     try {
       const response = await axios.patch(
-        `${API_CONFIG.METADATA_URL}${API_ENDPOINTS.UPDATE_ACTION}/${actionId}`,
+        `${API_CONFIG.BASE_URL}${API_ENDPOINTS.UPDATE_ACTION}/${actionId}`,
         updates
       );
       return response.data;

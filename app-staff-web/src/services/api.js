@@ -1,7 +1,7 @@
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
-const METADATA_URL = import.meta.env.VITE_METADATA_URL || 'http://localhost:8001';
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+// METADATA_URL removed - all endpoints now in API_BASE_URL (svc-meta merged into svc-api)
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -61,7 +61,7 @@ api.interceptors.response.use(
 
         // Call refresh endpoint
         const response = await axios.post(
-          `${METADATA_URL}/auth/refresh`,
+          `${API_BASE_URL}/auth/refresh`,
           {},
           {
             headers: {
@@ -102,46 +102,45 @@ api.interceptors.response.use(
   }
 );
 
-// Scans API - uses metadata service
+// Scans API
 export const scansAPI = {
   // GET /scans?store_id=...&from=...&to=...&category=...
   getScans: async (params) => {
-    const response = await metadataAPI.get('/scans', { params });
+    const response = await api.get('/scans', { params });
     return response.data;
   },
 
   // GET /scans/{scan_id}
   getScanDetail: async (scanId) => {
-    const response = await metadataAPI.get(`/scans/${scanId}`);
+    const response = await api.get(`/scans/${scanId}`);
     return response.data;
   },
 };
 
-// Actions API - uses metadata service
+// Actions API
 export const actionsAPI = {
   // GET /actions?store_id=...&status=...
   getActions: async (params) => {
-    const response = await metadataAPI.get('/actions', { params });
+    const response = await api.get('/actions', { params });
     return response.data;
   },
 
   // GET /actions/daily?store_id=...&from_date=...&to_date=...&status=...
   getActionsByDay: async (params) => {
-    const response = await metadataAPI.get('/actions/daily', { params });
+    const response = await api.get('/actions/daily', { params });
     return response.data;
   },
 
   // PATCH /actions/{action_id}
   updateAction: async (actionId, data) => {
-    const response = await metadataAPI.patch(`/actions/${actionId}`, data);
+    const response = await api.patch(`/actions/${actionId}`, data);
     return response.data;
   },
 
   // Bulk update actions
   bulkUpdateActions: async (actionIds, data) => {
-    // Note: This needs to be implemented in svc-meta or called per action
     const promises = actionIds.map(id =>
-      metadataAPI.patch(`/actions/${id}`, data)
+      api.patch(`/actions/${id}`, data)
     );
     await Promise.all(promises);
     return { updated: actionIds.length };
@@ -150,62 +149,42 @@ export const actionsAPI = {
 
 // Store API
 export const storeAPI = {
-  // GET /stores
+  // GET /api/stores
   getStores: async () => {
-    const response = await api.get('/stores');
+    const response = await api.get('/api/stores');
     return response.data;
   },
 };
 
-// Analytics API - uses metadata service
-const metadataAPI = axios.create({
-  baseURL: METADATA_URL,
-  timeout: 30000,
-  headers: {
-    'Content-Type': 'application/json',
-  },
-});
-
-// Add request interceptor for metadata API
-metadataAPI.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem('access_token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-  },
-  (error) => Promise.reject(error)
-);
-
+// Analytics API
 export const analyticsAPI = {
   // GET /analytics/kpis?store_id=...&from_date=...&to_date=...
   getKPIs: async (params) => {
-    const response = await metadataAPI.get('/analytics/kpis', { params });
+    const response = await api.get('/analytics/kpis', { params });
     return response.data;
   },
 
   // GET /analytics/trends?store_id=...&days=...
   getTrends: async (params) => {
-    const response = await metadataAPI.get('/analytics/trends', { params });
+    const response = await api.get('/analytics/trends', { params });
     return response.data;
   },
 
   // GET /analytics/actions-by-type?store_id=...&from_date=...&to_date=...
   getActionsByType: async (params) => {
-    const response = await metadataAPI.get('/analytics/actions-by-type', { params });
+    const response = await api.get('/analytics/actions-by-type', { params });
     return response.data;
   },
 
   // GET /analytics/compliance?store_id=...&from_date=...&to_date=...
   getCompliance: async (params) => {
-    const response = await metadataAPI.get('/analytics/compliance', { params });
+    const response = await api.get('/analytics/compliance', { params });
     return response.data;
   },
 
   // GET /analytics/store-performance?from_date=...&to_date=...
   getStorePerformance: async (params) => {
-    const response = await metadataAPI.get('/analytics/store-performance', { params });
+    const response = await api.get('/analytics/store-performance', { params });
     return response.data;
   },
 };
@@ -214,7 +193,7 @@ export const analyticsAPI = {
 export const categoriesAPI = {
   // GET /meta/store-categories?store_id=...
   getStoreCategories: async (storeId) => {
-    const response = await metadataAPI.get('/meta/store-categories', {
+    const response = await api.get('/meta/store-categories', {
       params: { store_id: storeId }
     });
     return response.data;

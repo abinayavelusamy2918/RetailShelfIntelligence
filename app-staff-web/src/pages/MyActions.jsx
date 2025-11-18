@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { actionsAPI } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import {
   Circle,
   Package,
@@ -14,26 +15,36 @@ import {
 import './MyActions.css';
 
 export default function MyActions() {
+  const { user } = useAuth();
   const [actions, setActions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [selectedIds, setSelectedIds] = useState([]);
 
-  // Filters
-  const [storeId] = useState('SG001');
+  // Filters - use user's store_id from auth context
+  const [storeId, setStoreId] = useState(user?.store_id || null);
   const [priorityFilter, setPriorityFilter] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('OPEN');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
 
+  // Update storeId when user changes
   useEffect(() => {
-    fetchActions();
+    if (user?.store_id) {
+      setStoreId(user.store_id);
+    }
+  }, [user]);
 
-    // Auto-refresh every 30 seconds
-    const interval = setInterval(fetchActions, 30000);
-    return () => clearInterval(interval);
-  }, [storeId, statusFilter, fromDate, toDate]);
+  useEffect(() => {
+    if (user) {
+      fetchActions();
+
+      // Auto-refresh every 30 seconds
+      const interval = setInterval(fetchActions, 30000);
+      return () => clearInterval(interval);
+    }
+  }, [storeId, statusFilter, fromDate, toDate, user]);
 
   const fetchActions = async () => {
     try {

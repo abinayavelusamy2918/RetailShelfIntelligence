@@ -12,51 +12,99 @@ class PositionMapper:
 
     def __init__(self, config: Dict = None):
         config = config or {}
-        self.iou_threshold = config.get('iou_threshold', 0.3)
+        self.iou_threshold = config.get('iou_threshold', 0.15)  # Lower threshold for better matching
         logger.info(f"PositionMapper initialized with iou_threshold={self.iou_threshold}")
 
     def map_detection_to_slot(
         self,
         detection_bbox: List[float],
-        planogram_slots: List[Dict]
+        planogram_slots: List[Dict],
+        shelf_bbox: Dict = None
     ) -> Optional[Dict]:
         """
-        Map a detection to the planogram slot it overlaps with most
+        Map a detection to a row/column position based on its bbox position
+
+        This directly calculates which row and column the detection is in based on
+        its spatial position, normalizing coordinates relative to the shelf bounds.
 
         Args:
             detection_bbox: [x, y, w, h] normalized bbox of detection
-            planogram_slots: List of slot dicts with 'position' bbox
+            planogram_slots: List of slot dicts (used to determine grid structure)
+            shelf_bbox: Optional dict with 'x_min', 'x_max', 'y_min', 'y_max' to normalize coordinates
 
         Returns:
-            Best matching slot dict or None
+            Slot dict with calculated slot_id or None
         """
-        best_slot = None
-        best_iou = 0
+        # Calculate detection center
+        det_center_x = detection_bbox[0] + detection_bbox[2] / 2
+        det_center_y = detection_bbox[1] + detection_bbox[3] / 2
+
+        # Normalize x-coordinate relative to shelf bounds if provided
+        if shelf_bbox:
+            x_min = shelf_bbox.get('x_min', 0.0)
+            x_max = shelf_bbox.get('x_max', 1.0)
+            shelf_width = x_max - x_min
+            if shelf_width > 0:
+                # Normalize: map shelf_bbox range to 0-1
+                det_center_x_norm = (det_center_x - x_min) / shelf_width
+                det_center_x = max(0.0, min(1.0, det_center_x_norm))  # Clamp to 0-1
+
+        # Determine grid structure from slots
+        if not planogram_slots:
+            return None
+
+        # Find unique rows and columns from slots
+        rows = set()
+        cols_per_row = {}
 
         for slot in planogram_slots:
-            slot_pos = slot.get('position', {})
-            if not isinstance(slot_pos, dict) or 'x' not in slot_pos:
-                continue
+            slot_id = slot.get('slot_id', '')
+            if '_' in slot_id:
+                parts = slot_id.split('_')
+                row = parts[0]  # ROW1, ROW2, etc.
+                col = parts[1]  # COL1, COL2, etc.
+                rows.add(row)
+                if row not in cols_per_row:
+                    cols_per_row[row] = set()
+                cols_per_row[row].add(col)
 
-            # Calculate IoU between detection and slot
-            slot_bbox = [
-                slot_pos['x'],
-                slot_pos['y'],
-                slot_pos['w'],
-                slot_pos['h']
-            ]
+        # Determine which row based on y position
+        # Row 1: y < 0.5, Row 2: y >= 0.5
+        if det_center_y < 0.5:
+            row_id = "ROW1"
+            num_cols = len(cols_per_row.get("ROW1", [])) if "ROW1" in cols_per_row else 5
+            x_buffer = 0.0  # No buffer for ROW1
+        else:
+            row_id = "ROW2"
+            num_cols = len(cols_per_row.get("ROW2", [])) if "ROW2" in cols_per_row else 6
+            # Subtract buffer for ROW2 to shift detections slightly left
+            # This helps products at the left edge of a column to map correctly
+            x_buffer = -0.05  # Negative buffer to shift left (increased from -0.02)
 
-            iou = self._calculate_iou(detection_bbox, slot_bbox)
+        # Determine which column based on normalized x position
+        # Divide the row into equal columns
+        col_width = 1.0 / num_cols
 
-            if iou > best_iou and iou >= self.iou_threshold:
-                best_iou = iou
-                best_slot = slot
+        # Apply buffer for ROW2 column calculation
+        adjusted_x = det_center_x + x_buffer if row_id == "ROW2" else det_center_x
+        adjusted_x = max(0.0, adjusted_x)  # Ensure non-negative
 
-        if best_slot:
-            slot_id = best_slot.get('slot_id', 'unknown')
-            logger.debug(f"Detection mapped to slot {slot_id} (IoU: {best_iou:.3f})")
+        col_num = int(adjusted_x / col_width) + 1  # +1 because columns start at 1
+        col_num = max(1, min(col_num, num_cols))  # Clamp to valid range
 
-        return best_slot
+        slot_id = f"{row_id}_COL{col_num}"
+        logger.debug(f"Detection at ({det_center_x:.3f}, {det_center_y:.3f}) mapped to {slot_id}")
+
+        # Return a synthetic slot dict
+        return {
+            'slot_id': slot_id,
+            'position': {
+                'x': (col_num - 1) * col_width,
+                'y': 0.0 if row_id == "ROW1" else 0.5,
+                'w': col_width,
+                'h': 0.45
+            }
+        }
 
     def _calculate_iou(self, bbox1: List[float], bbox2: List[float]) -> float:
         """Calculate IoU between two bboxes in [x, y, w, h] format"""

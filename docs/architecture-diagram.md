@@ -9,18 +9,12 @@ graph TB
         Web["🖥️ Web Dashboard<br/>React + Vite<br/>Port: 5173"]
     end
 
-    subgraph "API Gateway Layer"
-        API["🚀 svc-api<br/>FastAPI + Uvicorn<br/>Port: 8000<br/>---<br/>• Image Upload<br/>• Orchestration<br/>• Auth Middleware<br/>• Static Files"]
+    subgraph "API Service Layer"
+        API["🚀 svc-api<br/>FastAPI + Uvicorn<br/>Port: 8000<br/>---<br/>• Image Upload & Orchestration<br/>• Auth & JWT (internal)<br/>• Metadata & Products (internal)<br/>• POG Matching (internal)<br/>• Rule Engine (internal)<br/>• Database Operations (internal)<br/>• Analytics API<br/>• Static Files"]
     end
 
-    subgraph "Processing Services Layer"
-        CV["🔍 svc-cv<br/>FastAPI + Python<br/>Port: 8002<br/>---<br/>• YOLOv8 Detection<br/>• GPT-4 Vision API<br/>• EasyOCR<br/>• Quality Checks<br/>• Planogram Validation"]
-
-        Rules["📋 svc-rules<br/>Python<br/>Port: 8003<br/>---<br/>• POG Comparison<br/>• Rule Engine"]
-    end
-
-    subgraph "Data Services Layer"
-        Meta["💾 svc-meta<br/>FastAPI + Python<br/>Port: 8001<br/>---<br/>• Product Catalog<br/>• User Auth (JWT)<br/>• Scans/Actions CRUD<br/>• Analytics API"]
+    subgraph "Computer Vision Layer"
+        CV["🔍 svc-cv<br/>FastAPI + Python<br/>Port: 8001<br/>---<br/>• YOLOv8 Detection<br/>• GPT-4 Vision API<br/>• EasyOCR<br/>• Quality Checks"]
     end
 
     subgraph "Infrastructure Layer"
@@ -35,24 +29,24 @@ graph TB
         OpenAI["🧠 OpenAI API<br/>GPT-4 Vision<br/>---<br/>• Enhanced Detection<br/>• Visual Analysis"]
     end
 
-    %% Client to API Gateway
+    %% Client to API
     Mobile -->|"POST /api/v1/images/upload<br/>Bearer Token"| API
-    Mobile -->|"POST /auth/login<br/>GET /scans"| Meta
-    Web -->|"GET /analytics/kpis<br/>GET /actions<br/>Bearer Token"| Meta
+    Mobile -->|"POST /auth/login<br/>GET /scans"| API
+    Web -->|"GET /analytics/kpis<br/>GET /actions<br/>Bearer Token"| API
 
-    %% API Gateway to Services (Synchronous Processing)
+    %% API to CV (Synchronous Processing)
     API -->|"1. POST /predict<br/>{scan_id, image_url}"| CV
-    API -->|"2. POST /compare<br/>{detections, store_id}"| Rules
-    API -->|"3. POST /planogram/check<br/>{detections, store_id}"| CV
-    API -->|"4. POST /scans<br/>POST /violations<br/>POST /actions"| Meta
 
-    %% CV Service
-    CV -->|"Fetch Products<br/>GET /meta/products"| Meta
-    CV -->|"Fetch Planogram<br/>GET /meta/planograms/{id}"| Meta
+    %% Internal Processing (within svc-api)
+    API -.->|"2. POG Matching (internal)<br/>Hungarian algorithm"| API
+    API -.->|"3. Rule Engine (internal)<br/>Violation detection"| API
+    API -.->|"4. Database (internal)<br/>INSERT scans, violations, actions"| API
+
+    %% CV Service to OpenAI
     CV -->|"Vision API Call<br/>Image Analysis"| OpenAI
 
     %% Data Layer Connections
-    Meta -.->|"SQL Queries"| DB
+    API -.->|"SQL Queries"| DB
     API -.->|"Save Images"| Storage
     CV -.->|"Load Models"| Models
 
@@ -60,14 +54,12 @@ graph TB
     classDef clientStyle fill:#e1f5ff,stroke:#01579b,stroke-width:2px
     classDef apiStyle fill:#fff3e0,stroke:#e65100,stroke-width:2px
     classDef processStyle fill:#f3e5f5,stroke:#4a148c,stroke-width:2px
-    classDef dataStyle fill:#e8f5e9,stroke:#1b5e20,stroke-width:2px
     classDef infraStyle fill:#fce4ec,stroke:#880e4f,stroke-width:2px
     classDef externalStyle fill:#fff9c4,stroke:#f57f17,stroke-width:2px
 
     class Mobile,Web clientStyle
     class API apiStyle
-    class CV,Rules processStyle
-    class Meta dataStyle
+    class CV processStyle
     class DB,Storage,Models infraStyle
     class OpenAI externalStyle
 ```
@@ -81,50 +73,40 @@ sequenceDiagram
     participant M as 📱 Mobile App
     participant A as 🚀 svc-api
     participant CV as 🔍 svc-cv
-    participant R as 📋 svc-rules
-    participant META as 💾 svc-meta
     participant DB as 🗄️ Database
     participant AI as 🧠 OpenAI
 
     M->>M: Capture shelf image
     M->>A: POST /api/v1/images/upload<br/>FormData: file, category, timestamp<br/>Header: Bearer token
 
-    A->>A: Validate JWT token
+    A->>A: Validate JWT token (internal auth module)
     A->>A: Save image to /data/uploads/
 
     Note over A: Step 1: CV Detection
     A->>CV: POST /predict<br/>{scan_id, store_id, category, image_url}
-    CV->>META: GET /meta/products<br/>Fetch product catalog
-    META-->>CV: Product list
     CV->>AI: Vision API call<br/>Image analysis
     AI-->>CV: Enhanced detections
     CV->>CV: YOLOv8 object detection
     CV->>CV: EasyOCR price reading
     CV-->>A: {detections, quality_metrics}
 
-    Note over A: Step 2: POG Validation
-    A->>R: POST /compare<br/>{scan_id, store_id, detections}
-    R-->>A: {violations}
+    Note over A: Step 2: POG Validation (Internal)
+    A->>DB: Fetch planogram for store
+    DB-->>A: Planogram slots
+    A->>DB: Fetch top SKUs
+    DB-->>A: Top SKU list
+    A->>A: Run Hungarian algorithm<br/>Match detections to slots
+    A->>A: Detect violations<br/>(missing, misplaced, unexpected)
 
-    Note over A: Step 3: Compliance Check
-    A->>CV: POST /planogram/check<br/>{scan_id, store_id, detections}
-    CV->>META: GET /meta/store-planogram<br/>Get expected planogram
-    META-->>CV: Planogram data
-    CV->>CV: Compare actual vs expected
-    CV->>CV: Calculate compliance score
-    CV-->>A: {violations, recommendations, score}
+    Note over A: Step 3: Rule Engine (Internal)
+    A->>A: Convert violations to actions<br/>Assign priorities, due times
 
-    Note over A: Step 4: Database Persistence
-    A->>META: POST /scans<br/>{scan_id, store_id, results}
-    META->>DB: INSERT INTO scans
-    A->>META: POST /violations<br/>{violation_data[]}
-    META->>DB: INSERT INTO violations
-    A->>META: POST /detections<br/>{detection_data[]}
-    META->>DB: INSERT INTO detections
-    A->>META: POST /recommendations<br/>{recommendation_data[]}
-    META->>DB: INSERT INTO recommendations
-    A->>META: POST /actions<br/>{action_items[]}
-    META->>DB: INSERT INTO actions
+    Note over A: Step 4: Database Persistence (Internal)
+    A->>DB: INSERT INTO scans
+    A->>DB: INSERT INTO violations
+    A->>DB: INSERT INTO detections
+    A->>DB: INSERT INTO recommendations
+    A->>DB: INSERT INTO actions
 
     A-->>M: {success, scan_id, violations_count}<br/>200 OK
     M->>M: Show success & navigate to history
@@ -135,39 +117,39 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant C as 📱 Client App
-    participant META as 💾 svc-meta
+    participant A as 🚀 svc-api
     participant DB as 🗄️ Database
     participant S as 💾 Storage
 
     Note over C,S: Initial Login
-    C->>META: POST /auth/login<br/>{email, password}
-    META->>DB: SELECT * FROM users<br/>WHERE email = ?
-    DB-->>META: User record
-    META->>META: Verify password (bcrypt)
-    META->>META: Generate access_token (1h exp)<br/>Generate refresh_token (7d exp)
-    META-->>C: {access_token, refresh_token, user}
+    C->>A: POST /auth/login<br/>{email, password}
+    A->>DB: SELECT * FROM users<br/>WHERE email = ?
+    DB-->>A: User record
+    A->>A: Verify password (bcrypt)
+    A->>A: Generate access_token (1h exp)<br/>Generate refresh_token (7d exp)
+    A-->>C: {access_token, refresh_token, user}
     C->>S: Store tokens in AsyncStorage/localStorage
 
     Note over C,S: Authenticated Request
-    C->>META: GET /scans<br/>Header: Authorization: Bearer <access_token>
-    META->>META: Decode & verify JWT
-    META->>META: Check permissions (role, store_ids)
-    META->>DB: SELECT * FROM scans WHERE...
-    DB-->>META: Scan records
-    META-->>C: {scans[]}
+    C->>A: GET /scans<br/>Header: Authorization: Bearer <access_token>
+    A->>A: Decode & verify JWT
+    A->>A: Check permissions (role, store_ids)
+    A->>DB: SELECT * FROM scans WHERE...
+    DB-->>A: Scan records
+    A-->>C: {scans[]}
 
     Note over C,S: Token Expired
-    C->>META: GET /analytics/kpis<br/>Header: Bearer <expired_token>
-    META-->>C: 401 Unauthorized
+    C->>A: GET /analytics/kpis<br/>Header: Bearer <expired_token>
+    A-->>C: 401 Unauthorized
     C->>S: Retrieve refresh_token
-    C->>META: POST /auth/refresh<br/>Header: Bearer <refresh_token>
-    META->>META: Verify refresh token
-    META->>DB: Get user by user_id
-    META->>META: Generate new access_token
-    META-->>C: {access_token}
+    C->>A: POST /auth/refresh<br/>Header: Bearer <refresh_token>
+    A->>A: Verify refresh token
+    A->>DB: Get user by user_id
+    A->>A: Generate new access_token
+    A-->>C: {access_token}
     C->>S: Update stored access_token
-    C->>META: Retry GET /analytics/kpis<br/>Header: Bearer <new_token>
-    META-->>C: {kpis}
+    C->>A: Retry GET /analytics/kpis<br/>Header: Bearer <new_token>
+    A-->>C: {kpis}
 ```
 
 ### 3. Analytics Query Flow
@@ -175,29 +157,29 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant W as 🖥️ Web Dashboard
-    participant META as 💾 svc-meta
+    participant A as 🚀 svc-api
     participant DB as 🗄️ Database
 
-    W->>META: GET /analytics/kpis<br/>?store_id=SG001&from=2025-01-01&to=2025-01-31
-    META->>DB: Query total_actions<br/>COUNT(*) FROM actions WHERE...
-    DB-->>META: 150
-    META->>DB: Query pending_actions<br/>COUNT(*) WHERE status IN ('OPEN','IN_PROGRESS')
-    DB-->>META: 45
-    META->>DB: Query completed_actions<br/>COUNT(*) WHERE status='DONE'
-    DB-->>META: 105
-    META->>DB: Query compliance_score<br/>ROUND(SUM(CASE...) * 100.0 / COUNT(*))
-    DB-->>META: 87.5
-    META-->>W: {total: 150, pending: 45, completed: 105, compliance: 87.5}
+    W->>A: GET /analytics/kpis<br/>?store_id=SG001&from=2025-01-01&to=2025-01-31
+    A->>DB: Query total_actions<br/>COUNT(*) FROM actions WHERE...
+    DB-->>A: 150
+    A->>DB: Query pending_actions<br/>COUNT(*) WHERE status IN ('OPEN','IN_PROGRESS')
+    DB-->>A: 45
+    A->>DB: Query completed_actions<br/>COUNT(*) WHERE status='DONE'
+    DB-->>A: 105
+    A->>DB: Query compliance_score<br/>ROUND(SUM(CASE...) * 100.0 / COUNT(*))
+    DB-->>A: 87.5
+    A-->>W: {total: 150, pending: 45, completed: 105, compliance: 87.5}
 
-    W->>META: GET /analytics/trends?days=7
-    META->>DB: SELECT DATE(created_at), COUNT(*)<br/>GROUP BY DATE(created_at)
-    DB-->>META: [{date, completed, pending}, ...]
-    META-->>W: Trend data for charts
+    W->>A: GET /analytics/trends?days=7
+    A->>DB: SELECT DATE(created_at), COUNT(*)<br/>GROUP BY DATE(created_at)
+    DB-->>A: [{date, completed, pending}, ...]
+    A-->>W: Trend data for charts
 
-    W->>META: GET /analytics/store-performance
-    META->>DB: SELECT store_id, COUNT(scans),<br/>SUM(violations), compliance%<br/>FROM stores JOIN scans
-    DB-->>META: [{store_id, scans, violations, compliance}, ...]
-    META-->>W: Multi-store comparison data
+    W->>A: GET /analytics/store-performance
+    A->>DB: SELECT store_id, COUNT(scans),<br/>SUM(violations), compliance%<br/>FROM stores JOIN scans
+    DB-->>A: [{store_id, scans, violations, compliance}, ...]
+    A-->>W: Multi-store comparison data
 ```
 
 ## Technology Stack Summary
@@ -206,11 +188,9 @@ sequenceDiagram
 |-------|---------|-----------|------|
 | **Client** | Mobile App | React Native 0.81.5, Expo 54.0.23, TypeScript, Axios, AsyncStorage | 19000-19002 |
 | **Client** | Web Dashboard | React 18.2.0, Vite 5.0.8, React Router 6.20.0, Recharts 3.4.1, Axios | 5173 |
-| **API Gateway** | svc-api | Python 3.x, FastAPI 0.109.0, Uvicorn 0.27.0, HTTPx 0.26.0 (Synchronous Processing) | 8000 |
-| **Processing** | svc-cv | Python 3.x, FastAPI 0.115.0, YOLOv8 (Ultralytics 8.3.0), OpenCV 4.10.0, EasyOCR 1.7.1, OpenAI SDK | 8002 |
-| **Processing** | svc-rules | Python 3.x, FastAPI | 8003 |
-| **Data** | svc-meta | Python 3.x, FastAPI 0.104.1, Uvicorn 0.24.0, Pydantic 2.5.0, JWT Auth | 8001 |
-| **Infrastructure** | Database | PostgreSQL/SQLite | 5432 |
+| **API Service** | svc-api | Python 3.x, FastAPI 0.109.0, Uvicorn 0.27.0, HTTPx 0.26.0, JWT Auth, NumPy, SciPy (Synchronous Processing, POG Matching, Database Operations) | 8000 |
+| **Computer Vision** | svc-cv | Python 3.x, FastAPI 0.115.0, YOLOv8 (Ultralytics 8.3.0), OpenCV 4.10.0, EasyOCR 1.7.1, OpenAI SDK | 8001 |
+| **Infrastructure** | Database | SQLite | - |
 
 ## Key Features by Service
 
@@ -228,31 +208,23 @@ sequenceDiagram
 - **Analytics:** Interactive charts (compliance distribution, action trends, store performance)
 - **Role-Based Access:** Store Staff → assigned stores only, Regional Manager → all stores
 
-### 🚀 svc-api (API Gateway)
+### 🚀 svc-api (Consolidated API Service)
 - **Synchronous Processing:** Immediate processing of uploaded images (no queue)
-- **Orchestration:** Coordinates CV → POG → Compliance → DB pipeline
-- **Authentication:** JWT middleware for all endpoints
+- **Orchestration:** Coordinates CV detection → internal POG matching → internal rule engine → database
+- **Authentication & Authorization:** JWT generation, validation, and refresh (internal module)
+- **Metadata Management:** Product catalog, planograms, store mappings (internal)
+- **POG Matching:** Hungarian algorithm for detection-to-slot assignment (internal)
+- **Rule Engine:** Violation-to-action conversion with priorities (internal)
+- **Database Operations:** SQLite connection management, CRUD operations (internal)
+- **Analytics Engine:** Real-time KPI calculation and trend analysis
 - **File Management:** Static file serving for uploaded images
 - **Error Handling:** Comprehensive exception handling and logging
 
-### 🔍 svc-cv (Computer Vision)
+### 🔍 svc-cv (Computer Vision Service)
 - **Object Detection:** YOLOv8-based product recognition
 - **Enhanced Detection:** GPT-4 Vision API for complex scenarios
 - **OCR:** Price tag reading with EasyOCR
 - **Quality Assessment:** Blur detection (Laplacian), brightness analysis, glare detection
-- **Planogram Validation:**
-  - Missing/excess product detection
-  - Sequential order verification
-  - Price mismatch identification
-  - Compliance score calculation
-
-### 💾 svc-meta (Metadata Service)
-- **Product Catalog:** SKU management with pricing and attributes
-- **Planogram Management:** Store-planogram mappings with effective dates
-- **User Management:** Multi-role support (staff, store manager, regional manager)
-- **Scan Repository:** Complete scan history with metadata
-- **Action Tracking:** Task lifecycle (OPEN → IN_PROGRESS → DONE)
-- **Analytics Engine:** Real-time KPI calculation and trend analysis
 
 ## Database Schema Highlights
 
@@ -274,11 +246,9 @@ sequenceDiagram
 
 ```mermaid
 graph LR
-    subgraph "Current Deployment (Development)"
-        A[svc-api:8000]
-        B[svc-cv:8002]
-        C[svc-meta:8001]
-        D[svc-rules:8003]
+    subgraph "Current Deployment"
+        A[svc-api:8000<br/>Consolidated]
+        B[svc-cv:8001<br/>Vision]
         E[(SQLite DB)]
     end
 
@@ -288,56 +258,58 @@ graph LR
     B -.-> V2
     A -.-> V3
     B -.-> V3
-    C -.-> E
+    A -.-> E
 
     A --> B
-    A --> D
-    A --> C
-    C --> E
 ```
 
 ### Current Services Running
 
-- **svc-api:** FastAPI gateway (Port 8000) - Synchronous image processing
-- **svc-cv:** CV service (Port 8002) - YOLO + VLM detection pipeline
-- **svc-meta:** Data service (Port 8001) - SQLite database
-- **svc-rules:** POG engine (Port 8003) - Planogram validation
+- **svc-api (Port 8000):** Consolidated API service
+  - Orchestration
+  - Authentication & authorization
+  - Metadata & product management
+  - POG matching (Hungarian algorithm)
+  - Rule engine
+  - Database operations (SQLite)
+  - Analytics computation
+  - Static file serving
+- **svc-cv (Port 8001):** Computer vision service
+  - YOLO + VLM detection pipeline
+  - Image quality assessment
 
 ### Shared Storage
 
 1. **cv_models:** ML model cache (YOLOv8, EasyOCR models)
 2. **/data/uploads:** Uploaded shelf images
-3. **metadata.db:** SQLite database file (svc-meta)
+3. **/data/metadata.db:** SQLite database file
 
 ### Processing Flow
 **Synchronous** - All processing happens immediately in the upload request:
 1. Upload → Save image
-2. CV Detection (YOLO + VLM)
-3. POG Validation
-4. Compliance Check
-5. Database Save
+2. CV Detection (YOLO + VLM) - HTTP call to svc-cv
+3. POG Matching (internal) - Hungarian algorithm
+4. Rule Engine (internal) - Violation to action conversion
+5. Database Save (internal) - SQLite operations
 6. Response (total ~1.5-2 seconds)
 
 ---
 
-## Note: Docker Compose vs Current Setup
+## Architecture Evolution
 
-**Docker Compose Configuration Exists** (`infra/docker-compose.yml`) but is **NOT currently being used**.
+**Before Consolidation (6 services):**
+- svc-api, svc-cv, svc-meta, svc-pog, svc-rules, dashboard
 
-The docker-compose.yml includes:
-- PostgreSQL, Redis, Celery workers
-- All services containerized
-- Production-ready setup
+**After Consolidation (2 services):**
+- svc-api (consolidated), svc-cv
 
-**Current Development Setup:**
-- Services run directly (not in containers)
-- SQLite instead of PostgreSQL
-- Synchronous processing (no Celery/Redis)
-- Simpler deployment for development/demo
-
-The Docker Compose setup is available for **future production deployment**.
+**Benefits:**
+- Simpler deployment
+- Reduced network overhead
+- Faster processing (direct function calls)
+- Easier maintenance
 
 ---
 
-*Generated with Claude Code - Architecture analysis as of 2025-01-17*
-*Updated: 2025-01-17 to reflect actual running configuration*
+*Last Updated: 2025-11-17*
+*Updated to reflect consolidated 2-service architecture*

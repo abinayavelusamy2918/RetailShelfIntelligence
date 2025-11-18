@@ -26,13 +26,10 @@ A comprehensive monorepo for AI-powered retail shelf monitoring, product detecti
 
 | Service | Port | Description |
 |---------|------|-------------|
-| **svc-api** | 8000 | Main REST API, orchestrates services |
+| **svc-api** | 8000 | Consolidated API service (auth, metadata, POG, orchestration) |
 | **svc-cv** | 8001 | Computer vision & product detection |
-| **svc-rules** | 8002 | Business rules & compliance checking |
-| **dashboard** | 8501 | Streamlit analytics dashboard |
-| **app-mobile** | 19000 | React Native mobile app (dev) |
-| **postgres** | 5432 | PostgreSQL database |
-| **redis** | 6379 | Redis cache |
+| **app-mobile** | 19000-19002 | React Native mobile app (dev) |
+| **app-staff-web** | 5173 | React web dashboard |
 
 ---
 
@@ -140,10 +137,9 @@ npm start
 ```
 RetailShelf/
 ├── app-mobile/          # React Native mobile app
-├── svc-api/            # Main FastAPI backend service
+├── app-staff-web/       # React web dashboard
+├── svc-api/            # Consolidated FastAPI service (auth, metadata, POG, orchestration)
 ├── svc-cv/             # Computer Vision service (YOLO/detection)
-├── svc-rules/          # Business rules & compliance engine
-├── dashboard/          # Streamlit analytics dashboard
 ├── infra/              # Docker Compose & infrastructure
 └── data/               # Shared data directory
 ```
@@ -212,7 +208,17 @@ make clean
 
 ## Option B: Manual Setup
 
-### 1. API Service
+### 1. CV Service
+
+```bash
+cd svc-cv
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+uvicorn main:app --reload --port 8001
+```
+
+### 2. API Service
 
 ```bash
 cd svc-api
@@ -223,42 +229,20 @@ mkdir -p ../data/uploads
 uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-### 2. CV Service
-
-```bash
-cd svc-cv
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8001
-```
-
-### 3. Rules Service
-
-```bash
-cd svc-rules
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8002
-```
-
-### 4. Dashboard
-
-```bash
-cd dashboard
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-streamlit run app.py
-```
-
-### 5. Mobile App
+### 3. Mobile App
 
 ```bash
 cd app-mobile
 npm install
 npm start
+```
+
+### 4. Web Dashboard
+
+```bash
+cd app-staff-web
+npm install
+npm run dev
 ```
 
 ---
@@ -424,14 +408,17 @@ app-mobile/
 
 ## API Service (svc-api)
 
-FastAPI-based backend service for the Retail Shelf Intelligence system.
+Consolidated FastAPI-based backend service for the Retail Shelf Intelligence system.
 
 ### Features
-- RESTful API endpoints
-- Health check endpoint
-- Image upload handling
-- Analytics aggregation
-- Integration with CV and Rules services
+- RESTful API endpoints with full authentication
+- Image upload handling with synchronous processing
+- POG matching using Hungarian algorithm (internal)
+- Rule engine for violation detection (internal)
+- Database operations with SQLite (internal)
+- Product catalog and metadata management
+- Analytics aggregation and KPI computation
+- Integration with CV service for detection
 
 ### Development
 ```bash
@@ -447,13 +434,14 @@ Once running, visit:
 
 ## CV Service (svc-cv)
 
-Computer Vision service for product detection and shelf analysis.
+Computer Vision service for product detection and quality assessment.
 
 ### Features
 - YOLO-based product detection
-- Image preprocessing
-- Shelf analysis
-- Gap detection
+- GPT-4 Vision integration
+- EasyOCR price reading
+- Image quality assessment
+- Preprocessing and analysis
 
 ### Development
 ```bash
@@ -464,48 +452,6 @@ uvicorn main:app --reload --port 8001
 
 ### API Documentation
 http://localhost:8001/docs
-
-## Rules Service (svc-rules)
-
-Business logic service for compliance checking and planogram validation.
-
-### Features
-- Planogram compliance checking
-- Stock level monitoring
-- Shelf gap detection
-- Custom rule configuration
-- Violation alerting
-
-### Development
-```bash
-cd svc-rules
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8002
-```
-
-### API Documentation
-http://localhost:8002/docs
-
-## Dashboard
-
-Streamlit-based analytics dashboard for retail shelf intelligence.
-
-### Features
-- Real-time shelf monitoring
-- Compliance visualization
-- Product detection analytics
-- Service health monitoring
-- Image upload and analysis
-
-### Development
-```bash
-cd dashboard
-pip install -r requirements.txt
-streamlit run app.py
-```
-
-### Access
-http://localhost:8501
 
 ---
 
@@ -884,16 +830,16 @@ make prod
 
 ## Database
 
-PostgreSQL database credentials (change in production):
+SQLite database (development):
 
-- Database: `retail_shelf`
-- User: `retail_user`
-- Password: `retail_pass`
+- Database file: `/data/metadata.db`
+- Managed by svc-api
+- Migrations in `svc-api/database/migrations/`
 
-Connect to database:
+Access database:
 
 ```bash
-docker exec -it retail-shelf-db psql -U retail_user -d retail_shelf
+sqlite3 data/metadata.db
 ```
 
 ## Access Points
@@ -901,10 +847,9 @@ docker exec -it retail-shelf-db psql -U retail_user -d retail_shelf
 Once all services are running:
 
 - **API Documentation**: http://localhost:8000/docs
-- **Dashboard**: http://localhost:8501
-- **CV Service**: http://localhost:8001/docs
-- **Rules Service**: http://localhost:8002/docs
+- **CV Service Documentation**: http://localhost:8001/docs
 - **Mobile App**: http://localhost:19000
+- **Web Dashboard**: http://localhost:5173
 
 ## Health Checks
 
@@ -914,9 +859,6 @@ curl http://localhost:8000/health
 
 # CV Service
 curl http://localhost:8001/health
-
-# Rules Service
-curl http://localhost:8002/health
 ```
 
 ## API Examples
@@ -947,31 +889,26 @@ curl -X POST "http://localhost:8002/api/v1/check-compliance" \
 curl "http://localhost:8000/api/v1/analytics"
 ```
 
-## Next Steps
-
-1. **Implement YOLO Model**: Add trained model weights to `svc-cv/models/`
-2. **Database Migrations**: Set up Alembic migrations in `svc-api`
-3. **Authentication**: Add JWT authentication to API endpoints
-4. **Mobile Development**: Complete React Native app implementation
-5. **Testing**: Add unit and integration tests
-6. **CI/CD**: Set up GitHub Actions or similar
-
 ## Future Enhancements
 
 ### Mobile App
 - [ ] Barcode scanning for product identification
 - [ ] Multiple image upload at once
-- [ ] User authentication
 - [ ] Push notifications for analysis results
-- [ ] Offline analytics caching
 - [ ] GPS location tagging
 - [ ] Multi-language support
 
 ### Backend
-- [ ] Real-time analytics
+- [ ] Async processing with Redis + Celery
+- [ ] Real-time updates with WebSockets
+- [ ] PostgreSQL for production
 - [ ] Advanced ML models
-- [ ] Report generation
 - [ ] Multi-tenant support
+
+### Architecture
+- [ ] Horizontal scaling with load balancers
+- [ ] Microservices observability (tracing, metrics)
+- [ ] Service mesh for advanced routing
 
 ## Performance Tips
 

@@ -34,8 +34,8 @@ export const AuthProvider = ({ children }) => {
   const login = async (credentials) => {
     try {
       // Call actual authentication API
-      const METADATA_URL = import.meta.env.VITE_METADATA_URL || 'http://localhost:8001';
-      const response = await fetch(`${METADATA_URL}/auth/login`, {
+      const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+      const response = await fetch(`${API_URL}/auth/login`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

@@ -80,7 +80,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       console.log('[STORE CONTEXT] Loading stores for user:', userData.email, 'store_ids:', userData.store_ids);
 
       // Fetch stores from API
-      const response = await fetch(`${API_CONFIG.METADATA_URL}/api/stores`, {
+      const response = await fetch(`${API_CONFIG.BASE_URL}/api/stores`, {
         headers: {
           'Authorization': `Bearer ${token}`,
         },
@@ -116,7 +116,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const login = async (email: string, password: string) => {
     try {
-      const response = await fetch(`${API_CONFIG.METADATA_URL}/auth/login`, {
+      const response = await fetch(`${API_CONFIG.BASE_URL}/auth/login`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

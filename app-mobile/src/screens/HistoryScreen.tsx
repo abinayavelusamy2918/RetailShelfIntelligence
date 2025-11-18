@@ -27,6 +27,14 @@ import {
 import ApiService from '../services/api';
 import UploadQueue, { QueuedUpload } from '../services/uploadQueue';
 import { useStore } from '../context/StoreContext';
+import API_CONFIG from '../config/api';
+
+// Helper function to convert relative URLs to absolute URLs
+const getAbsoluteImageUrl = (url: string | null | undefined): string | null => {
+  if (!url) return null;
+  if (url.startsWith('http')) return url; // Already absolute
+  return `${API_CONFIG.BASE_URL}${url}`; // Prepend base URL
+};
 
 interface DatabaseScan {
   scan_id: string;
@@ -79,29 +87,34 @@ function HistoryScreen() {
     setHistory(historyData);
     setPending(pendingData);
 
-    // Also load database scans if store is selected
-    if (selectedStore) {
-      await loadDatabaseScans();
-    }
+    // Always load database scans
+    await loadDatabaseScans();
   };
 
   const loadDatabaseScans = async () => {
-    if (!selectedStore) return;
-
     try {
       setLoadingScans(true);
-      const response = await ApiService.getScans({
-        store_id: selectedStore.id,
-        // Get scans from last 30 days
-        from: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-        to: new Date().toISOString().split('T')[0],
-      });
+      console.log('[HISTORY] Loading database scans...');
+      console.log('[HISTORY] Selected store:', selectedStore);
+
+      // Build params - only filter by store if one is selected
+      const params: any = {};
+      if (selectedStore?.id) {
+        params.store_id = selectedStore.id;
+        console.log('[HISTORY] Filtering by store ID:', selectedStore.id);
+      } else {
+        console.log('[HISTORY] Loading all scans (no store filter)');
+      }
+
+      const response = await ApiService.getScans(params);
 
       const scans = response.scans || [];
       console.log('[HISTORY] Loaded database scans:', scans.length);
+      console.log('[HISTORY] First scan:', scans[0]);
       setDatabaseScans(scans);
-    } catch (error) {
+    } catch (error: any) {
       console.error('[HISTORY] Failed to load database scans:', error);
+      console.error('[HISTORY] Error details:', error.message, error.response?.status);
       // Don't show error to user, just log it
     } finally {
       setLoadingScans(false);
@@ -394,8 +407,8 @@ function HistoryScreen() {
         <View style={styles.cardBody}>
           <View style={styles.contentRow}>
             {item.thumbnail_url && (
-              <TouchableOpacity onPress={() => setExpandedImage(item.image_url || item.thumbnail_url)}>
-                <Image source={{ uri: item.thumbnail_url }} style={styles.thumbnail} resizeMode="cover" />
+              <TouchableOpacity onPress={() => setExpandedImage(getAbsoluteImageUrl(item.image_url || item.thumbnail_url))}>
+                <Image source={{ uri: getAbsoluteImageUrl(item.thumbnail_url) }} style={styles.thumbnail} resizeMode="cover" />
               </TouchableOpacity>
             )}
             <View style={styles.infoColumn}>

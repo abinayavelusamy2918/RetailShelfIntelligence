@@ -125,10 +125,17 @@ export default function CaptureLogs() {
     );
   };
 
-  const getViolationCount = (summary) => {
-    if (!summary) return 0;
-    return (summary.missing || 0) + (summary.misplaced || 0) +
-           (summary.unexpected || 0) + (summary.facings_short || 0);
+  const getViolationCount = (scan) => {
+    // Use total_violations from API response directly
+    if (scan && scan.total_violations !== undefined) {
+      return scan.total_violations;
+    }
+    // Fallback to computing from summary for mock data
+    if (scan && scan.summary) {
+      return (scan.summary.missing || 0) + (scan.summary.misplaced || 0) +
+             (scan.summary.unexpected || 0) + (scan.summary.facings_short || 0);
+    }
+    return 0;
   };
 
   return (
@@ -275,11 +282,11 @@ export default function CaptureLogs() {
                     <td>{getQualityBadge(scan.quality)}</td>
                     <td>
                       <span className="violation-count">
-                        {getViolationCount(scan.summary)}
+                        {getViolationCount(scan)}
                       </span>
                     </td>
                     <td>
-                      {scan.summary && getViolationCount(scan.summary) > 0 ? (
+                      {getViolationCount(scan) > 0 ? (
                         <span className="badge badge-warning">Needs Attention</span>
                       ) : (
                         <span className="badge badge-success">Good</span>

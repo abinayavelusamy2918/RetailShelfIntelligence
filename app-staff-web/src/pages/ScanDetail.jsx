@@ -15,6 +15,7 @@ export default function ScanDetail() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [imageLoaded, setImageLoaded] = useState(false);
+  const [expandedViolations, setExpandedViolations] = useState({});
 
   useEffect(() => {
     fetchScanDetail();
@@ -209,7 +210,7 @@ export default function ScanDetail() {
       <div className="container">
         <div className="card">
           <div className="error-message">{error || 'Scan not found'}</div>
-          <button onClick={() => navigate('/')} className="btn btn-primary">
+          <button onClick={() => navigate('/capture-logs')} className="btn btn-primary">
             ← Back to Capture Logs
           </button>
         </div>
@@ -241,7 +242,7 @@ export default function ScanDetail() {
     <div className="container scan-detail-container">
       {/* Header */}
       <div className="scan-detail-header">
-        <button onClick={() => navigate('/')} className="btn btn-secondary">
+        <button onClick={() => navigate('/capture-logs')} className="btn btn-secondary">
           ← Back
         </button>
         <div>
@@ -391,12 +392,16 @@ export default function ScanDetail() {
             <h3 className="sidebar-title">Violations ({scan.violations?.length || 0})</h3>
             {Object.keys(violationsByType).length > 0 ? (
               <div className="violations-list">
-                {Object.entries(violationsByType).map(([type, violations]) => (
+                {Object.entries(violationsByType).map(([type, violations]) => {
+                  const isExpanded = expandedViolations[type] || false;
+                  const displayedViolations = isExpanded ? violations : violations.slice(0, 3);
+
+                  return (
                   <div key={type} className="violation-group">
                     <div className="violation-group-header">
                       {getViolationIcon(type)} {getViolationTitle(type)} ({violations.length})
                     </div>
-                    {violations.slice(0, 3).map((v, i) => {
+                    {displayedViolations.map((v, i) => {
                       // Support both top-level fields and nested details object
                       const details = v.details || {};
                       const severity = v.severity || details.severity;
@@ -516,12 +521,17 @@ export default function ScanDetail() {
                       );
                     })}
                     {violations.length > 3 && (
-                      <div className="violation-more">
-                        +{violations.length - 3} more
+                      <div
+                        className="violation-more"
+                        onClick={() => setExpandedViolations(prev => ({ ...prev, [type]: !isExpanded }))}
+                        style={{ cursor: 'pointer', userSelect: 'none' }}
+                      >
+                        {isExpanded ? '- Show less' : `+${violations.length - 3} more`}
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div style={{padding: '16px', textAlign: 'center', color: '#6b7280', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px'}}>
@@ -536,7 +546,7 @@ export default function ScanDetail() {
             <h3 className="sidebar-title">Recommendations ({scan.recommendations?.length || 0})</h3>
             {scan.recommendations && scan.recommendations.length > 0 ? (
               <div className="recommendations-list">
-                {scan.recommendations.slice(0, 5).map((rec, i) => (
+                {scan.recommendations.map((rec, i) => (
                   <div key={i} className="recommendation-item" style={{
                     padding: '12px',
                     marginBottom: '8px',
@@ -567,11 +577,6 @@ export default function ScanDetail() {
                     </div>
                   </div>
                 ))}
-                {scan.recommendations.length > 5 && (
-                  <div style={{textAlign: 'center', padding: '8px', color: '#6b7280', fontSize: '13px'}}>
-                    +{scan.recommendations.length - 5} more recommendations
-                  </div>
-                )}
               </div>
             ) : (
               <div style={{padding: '16px', textAlign: 'center', color: '#6b7280', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px'}}>

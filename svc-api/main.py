@@ -11,6 +11,7 @@ from pathlib import Path
 import httpx
 import tempfile
 import json
+import yaml
 
 # Import models and database
 from models import (
@@ -23,11 +24,69 @@ import mock_db
 # Import authentication middleware
 from auth import get_current_user, verify_store_access, get_store_filter, CurrentUser
 
+# Import database
+from database import init_db, get_db, Database
+
+# Import POG services
+from services.pog import PlanogramMatcher, RuleEngine
+
+# Import routers
+from routers import rules_router
+from routers.auth import router as auth_router
+from routers.metadata import router as metadata_router
+from routers.scans import router as scans_router
+from routers.actions import router as actions_router
+from routers.analytics import router as analytics_router
+from routers.stores import router as stores_router
+from routers.inventory import router as inventory_router
+from routers.store_config import router as store_config_router
+from routers.admin import router as admin_router
+
 app = FastAPI(
     title="Retail Shelf Intelligence API",
     description="Main API for shelf analytics and image processing",
     version="0.1.0"
 )
+
+# Global POG instances
+pog_matcher = None
+pog_rule_engine = None
+pog_config = None
+
+# Database initialization
+@app.on_event("startup")
+async def startup_event():
+    """Initialize database and POG services on startup"""
+    global pog_matcher, pog_rule_engine, pog_config
+
+    print("🚀 Starting Retail Shelf Intelligence API...")
+    init_db()
+    print("✅ Database initialized")
+
+    # Initialize POG services
+    try:
+        pog_config_path = Path(__file__).parent / "config" / "pog_config.yml"
+        with open(pog_config_path, 'r') as f:
+            pog_config = yaml.safe_load(f)
+
+        pog_matcher = PlanogramMatcher(pog_config)
+        pog_rule_engine = RuleEngine(pog_config)
+        print("✅ POG services initialized")
+    except Exception as e:
+        print(f"⚠️  Failed to initialize POG services: {e}")
+        print("   POG matching will be disabled")
+
+# Include routers
+app.include_router(rules_router)
+app.include_router(auth_router)
+app.include_router(metadata_router)
+app.include_router(scans_router)
+app.include_router(actions_router)
+app.include_router(analytics_router)
+app.include_router(stores_router)
+app.include_router(inventory_router)
+app.include_router(store_config_router)
+app.include_router(admin_router)
 
 # CORS middleware
 app.add_middleware(
@@ -85,6 +144,12 @@ class ImageUploadResponse(BaseModel):
     detections_count: int = 0
     violations_count: int = 0
     recommendations_count: int = 0
+    # Include actual data for test scripts and debugging
+    detections: List[dict] = []
+    violations: List[dict] = []
+    recommendations: List[dict] = []
+    total_detections: int = 0
+    total_violations: int = 0
 
 @app.post("/api/v1/images/upload", response_model=ImageUploadResponse)
 async def upload_image(
@@ -113,11 +178,16 @@ async def upload_image(
     print(f"  - User: {current_user.email}, Store IDs: {current_user.store_ids}")
 
     try:
-        # Get store from authenticated user (first store for staff/managers)
-        if not current_user.store_ids:
+        # Get store from authenticated user
+        # For regional managers (who have access to all stores), use a default store for testing
+        # For staff/managers, use their first assigned store
+        if current_user.role == "regional_manager":
+            # Regional managers can upload to any store, default to SG001 for testing
+            store_id = "SG001"
+        elif current_user.store_ids:
+            store_id = current_user.store_ids[0]  # Use first assigned store
+        else:
             raise HTTPException(status_code=400, detail="User has no assigned stores")
-
-        store_id = current_user.store_ids[0]  # Use first assigned store
 
         # Validate file type
         if not file.content_type or not file.content_type.startswith('image/'):
@@ -157,6 +227,7 @@ async def upload_image(
         # Step 1: CV Detection
         print(f"🔍 Step 1: CV Detection")
         try:
+            cv_service_url = os.getenv('CV_SERVICE_URL', 'http://localhost:8001')
             async with httpx.AsyncClient(timeout=180.0) as client:
                 cv_payload = {
                     "scan_id": scan_id,
@@ -164,7 +235,7 @@ async def upload_image(
                     "category": "Cereals",
                     "image_url": str(file_path)
                 }
-                cv_response = await client.post('http://localhost:8002/predict', json=cv_payload)
+                cv_response = await client.post(f'{cv_service_url}/predict', json=cv_payload)
                 cv_response.raise_for_status()
                 cv_data = cv_response.json()
 
@@ -198,100 +269,393 @@ async def upload_image(
         print(f"📋 Step 2: POG Validation")
         violations = []
         try:
-            async with httpx.AsyncClient(timeout=180.0) as client:
-                pog_payload = {
-                    "scan_id": scan_id,
-                    "store_id": store_id,
-                    "category": "Cereals",
-                    "detections": [
+            if pog_matcher is None:
+                print("⚠️  POG matcher not initialized, skipping validation")
+            else:
+                # Fetch planogram from database
+                db = get_db()
+                planogram_query = """
+                    SELECT p.planogram_id, p.slots
+                    FROM store_planogram_map spm
+                    JOIN planograms p ON spm.planogram_id = p.planogram_id
+                    WHERE spm.store_id = ? AND spm.category = ?
+                    AND (spm.effective_to IS NULL OR spm.effective_to >= DATE('now'))
+                """
+                planogram_result = db.execute_query(planogram_query, (store_id, "Cereals"))
+
+                if not planogram_result:
+                    print(f"⚠️  No planogram found for store={store_id}, category=Cereals")
+                else:
+                    planogram_id = planogram_result[0]['planogram_id']
+                    slots_json = planogram_result[0]['slots']
+
+                    print(f"  DEBUG: Loaded planogram_id={planogram_id}")
+
+                    # Parse slots JSON
+                    slots = json.loads(slots_json) if isinstance(slots_json, str) else slots_json
+                    print(f"  DEBUG: Parsed {len(slots)} slots from planogram")
+
+                    # Debug: Show first slot with Banana Nut Crunch
+                    for slot in slots:
+                        if slot.get('expected_sku') == '13020957':
+                            print(f"  DEBUG: Raw slot from DB for 13020957: {slot}")
+                            break
+
+                    # Convert position format to bbox format (x, y, w, h) -> bbox
+                    for slot in slots:
+                        if 'bbox' not in slot:
+                            # Try position format first (old planograms)
+                            if 'position' in slot and slot['position'] is not None:
+                                pos = slot['position']
+                                slot['bbox'] = [pos['x'], pos['y'], pos['w'], pos['h']]
+                            # Try x_range/y_range format (new grid-based planograms)
+                            elif 'x_range' in slot and 'y_range' in slot:
+                                x_min, x_max = slot['x_range']
+                                y_min, y_max = slot['y_range']
+                                # Convert ranges to [x, y, w, h] format
+                                x = x_min
+                                y = y_min
+                                w = x_max - x_min
+                                h = y_max - y_min
+                                slot['bbox'] = [x, y, w, h]
+                        # Add sku key for matcher compatibility (matcher expects 'sku', not 'expected_sku')
+                        if 'expected_sku' in slot:
+                            slot['sku'] = slot['expected_sku']
+
+                    # Fetch top SKUs from database
+                    top_skus_query = """
+                        SELECT sku_id
+                        FROM products
+                        WHERE is_top_sku = 1 AND category = ?
+                        ORDER BY name
+                        LIMIT 10
+                    """
+                    top_skus_result = db.execute_query(top_skus_query, ("Cereals",))
+                    top_skus = [row['sku_id'] for row in top_skus_result] if top_skus_result else []
+
+                    # Convert detections to dict format
+                    detections_dict = [
                         {
-                            "sku": det.sku,
-                            "bbox": det.bbox,
-                            "conf": det.conf
-                        } for det in detections
-                    ]
-                }
-                pog_response = await client.post('http://localhost:8003/compare', json=pog_payload)
-                pog_response.raise_for_status()
-                pog_data = pog_response.json()
-
-                # Extract violations
-                for viol in pog_data.get('violations', []):
-                    violations.append(Violation(
-                        type=viol.get('type', 'unknown'),
-                        sku=viol.get('expected_sku') or viol.get('found_sku', 'UNKNOWN'),
-                        slot_id=viol.get('slot_id', ''),
-                        details=viol.get('details', {})
-                    ))
-
-                print(f"✅ POG validation complete: {len(violations)} violations found")
-        except Exception as e:
-            print(f"⚠️  POG service error: {str(e)}")
-
-        # Step 3: Compliance Check
-        print(f"🔍 Step 3: Compliance Check")
-        recommendations = []
-        compliance_violations = []
-        try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                compliance_payload = {
-                    "scan_id": scan_id,
-                    "store_id": store_id,
-                    "aisle": photos,
-                    "detections": [
-                        {
-                            "sku": det.sku,
-                            "bbox": det.bbox,
-                            "sku_confidence": det.conf,
-                            "class_name": det.label
-                        } for det in detections
-                    ]
-                }
-                compliance_response = await client.post(
-                    'http://localhost:8002/planogram/check',
-                    json=compliance_payload
-                )
-                compliance_response.raise_for_status()
-                compliance_data = compliance_response.json()
-
-                # Extract violations
-                for viol in compliance_data.get('violations', []):
-                    compliance_violations.append(Violation(
-                        type=viol.get('type', 'unknown'),
-                        sku=viol.get('sku_id', 'UNKNOWN'),
-                        slot_id=None,
-                        details={
-                            'product_name': viol.get('product_name'),
-                            'brand': viol.get('brand'),
-                            'severity': viol.get('severity'),
-                            'message': viol.get('message'),
-                            'expected_position': viol.get('expected_position'),
-                            'actual_position': viol.get('actual_position'),
-                            'expected_price': viol.get('expected_price'),
-                            'actual_price': viol.get('actual_price'),
-                            'count': viol.get('count')
+                            'sku': det.sku,
+                            'conf': det.conf,
+                            'bbox': det.bbox
                         }
-                    ))
+                        for det in detections
+                    ]
 
-                # Extract recommendations
-                for rec in compliance_data.get('recommendations', []):
-                    recommendations.append(Recommendation(
-                        type=rec.get('type', 'general'),
-                        priority=rec.get('priority', 'medium'),
-                        sku_id=rec.get('sku_id'),
-                        product_name=rec.get('product_name'),
-                        action=rec.get('action', '')
-                    ))
+                    # Filter slots to only include those with bbox (position data)
+                    valid_slots = [slot for slot in slots if 'bbox' in slot]
 
-                print(f"✅ Compliance check complete: {len(compliance_violations)} violations, {len(recommendations)} recommendations")
+                    if not valid_slots:
+                        print(f"⚠️  No valid slots with position data found in planogram")
+                        print(f"🔄 Using fallback: SKU-based matching (counts detected vs expected SKUs)")
+
+                        # Fallback: Use SKU-based matching instead of sequential
+                        # Fetch all product details from database
+                        products_query = "SELECT sku_id, name, brand FROM products"
+                        products_result = db.execute_query(products_query, ())
+                        products_map = {p['sku_id']: p for p in products_result} if products_result else {}
+
+                        # Count detected SKUs (from VLM)
+                        from collections import Counter
+                        detected_skus = Counter([det.sku for det in detections])
+                        print(f"📊 Detected SKUs: {dict(detected_skus)}")
+
+                        # Count expected SKUs (from planogram)
+                        expected_skus = Counter([slot.get('expected_sku') or slot.get('sku', 'UNKNOWN') for slot in slots])
+                        print(f"📋 Expected SKUs: {dict(expected_skus)}")
+
+                        # Enrich detections with product names
+                        for det in detections:
+                            if det.sku in products_map:
+                                product = products_map[det.sku]
+                                det.label = product['name']
+                                print(f"  ✓ Detection: {det.label} (SKU: {det.sku})")
+                            else:
+                                det.label = f"Product {det.sku}"
+                                print(f"  ⚠ Detection: SKU {det.sku} not in products DB")
+
+                        # Detect violations by comparing SKU counts
+                        violations_list = []
+
+                        # Check for missing products (expected but not detected)
+                        for expected_sku, expected_count in expected_skus.items():
+                            detected_count = detected_skus.get(expected_sku, 0)
+
+                            if detected_count < expected_count:
+                                # Missing instances of this SKU
+                                missing_count = expected_count - detected_count
+
+                                # Get product details
+                                product_name = 'Unknown Product'
+                                brand = 'Unknown Brand'
+                                if expected_sku in products_map:
+                                    product = products_map[expected_sku]
+                                    product_name = product.get('name', product_name)
+                                    brand = product.get('brand', brand)
+
+                                # Find which slot IDs have this SKU
+                                slot_ids = [slot.get('slot_id', f'slot_{i+1}') for i, slot in enumerate(slots)
+                                           if (slot.get('expected_sku') or slot.get('sku')) == expected_sku]
+
+                                # Create violation for each missing instance
+                                for i in range(missing_count):
+                                    slot_id = slot_ids[detected_count + i] if (detected_count + i) < len(slot_ids) else f'SLOT_UNKNOWN_{i}'
+
+                                    violations_list.append({
+                                        'type': 'out_of_stock',
+                                        'slot_id': slot_id,
+                                        'expected_sku': expected_sku,
+                                        'details': {
+                                            'message': f'Expected {expected_count}x, found {detected_count}x',
+                                            'expected_product': product_name,
+                                            'product_name': product_name,
+                                            'brand': brand,
+                                            'expected_count': expected_count,
+                                            'detected_count': detected_count
+                                        }
+                                    })
+                                    print(f"  ❌ VIOLATION: Missing {product_name} in {slot_id} (expected {expected_count}x, found {detected_count}x)")
+
+                        # Check for unexpected products (detected but not expected)
+                        for detected_sku, detected_count in detected_skus.items():
+                            expected_count = expected_skus.get(detected_sku, 0)
+
+                            if detected_count > expected_count:
+                                # Extra instances of this SKU
+                                extra_count = detected_count - expected_count
+
+                                product_name = 'Unknown Product'
+                                if detected_sku in products_map:
+                                    product_name = products_map[detected_sku].get('name', product_name)
+
+                                violations_list.append({
+                                    'type': 'unexpected_product',
+                                    'slot_id': f'EXTRA_{detected_sku}',
+                                    'found_sku': detected_sku,
+                                    'details': {
+                                        'message': f'Found {extra_count}x extra instance(s) of {product_name}',
+                                        'product_name': product_name,
+                                        'expected_count': expected_count,
+                                        'detected_count': detected_count
+                                    }
+                                })
+                                print(f"  ⚠ VIOLATION: Extra {product_name} (expected {expected_count}x, found {detected_count}x)")
+
+                        print(f"✅ SKU-based violation detection complete: {len(detections)} detections, {len(violations_list)} violations found")
+                    else:
+                        # Use CV service's simplified planogram checker (quantity-based, not position-based)
+                        print(f"🔄 Using CV service simplified planogram checker")
+
+                        # Fetch all product details from database for enrichment
+                        products_query = "SELECT sku_id, name, brand FROM products"
+                        products_result = db.execute_query(products_query, ())
+                        products_map = {p['sku_id']: p for p in products_result} if products_result else {}
+
+                        # Enrich detections with product names
+                        for idx, det in enumerate(detections):
+                            if det.sku in products_map:
+                                product = products_map[det.sku]
+                                det.label = product['name']
+                                print(f"  ✓ Detection {idx+1}: {det.label} (SKU: {det.sku})")
+                            else:
+                                det.label = f"Product {det.sku}"
+                                print(f"  ⚠ Detection {idx+1}: SKU {det.sku} not in products DB")
+
+                        # Call CV service's simplified planogram checker
+                        try:
+                            # Convert slots to expected_products format for CV service
+                            expected_products = []
+                            for slot in slots:
+                                expected_sku = slot.get('expected_sku') or slot.get('sku')
+                                if expected_sku:
+                                    # Support depth stacking: each slot can hold multiple products in depth
+                                    expected_depth = slot.get('expected_depth', 1)  # Default to 1 if not specified
+                                    expected_products.append({
+                                        'sku_id': expected_sku,  # CV service expects 'sku_id' not 'sku'
+                                        'slot_id': slot.get('slot_id'),  # Add slot_id for misplaced detection
+                                        'quantity': expected_depth,  # Account for depth stacking
+                                        'bbox': slot.get('bbox')
+                                    })
+                                    if expected_sku == '13020957':  # Debug Banana Nut Crunch
+                                        print(f"  DEBUG: Slot for {expected_sku}: expected_depth={expected_depth}, slot_id={slot.get('slot_id')}, slot={slot}")
+
+                            async with httpx.AsyncClient(timeout=30.0) as client:
+                                compliance_check_payload = {
+                                    'scan_id': scan_id,
+                                    'store_id': store_id,
+                                    'aisle': 'Cereals',
+                                    'detections': detections_dict,
+                                    'planogram_data': {
+                                        'planogram_id': planogram_id,
+                                        'expected_products': expected_products,
+                                        'planogram_slots': slots  # Use planogram_slots for position mapping
+                                    }
+                                }
+
+                                compliance_response = await client.post(
+                                    f'{cv_service_url}/planogram/check',
+                                    json=compliance_check_payload
+                                )
+                                compliance_response.raise_for_status()
+                                compliance_data = compliance_response.json()
+
+                                # Extract violations and recommendations from CV service
+                                violations_list = compliance_data.get('violations', [])
+                                cv_recommendations = compliance_data.get('recommendations', [])
+
+                                print(f"✅ CV service planogram check complete: {len(violations_list)} violations, {len(cv_recommendations)} recommendations")
+
+                        except Exception as cv_error:
+                            print(f"⚠️  CV service planogram check failed: {str(cv_error)}")
+                            violations_list = []
+                            cv_recommendations = []
+
+                    # Convert to Violation objects and enrich with product info
+                    for viol in violations_list:
+                        viol_type = viol.get('type', 'unknown')
+
+                        # CV service uses 'sku_id', legacy code uses 'expected_sku'/'found_sku'
+                        # Try to extract SKU from various field names
+                        sku = viol.get('sku_id') or viol.get('expected_sku') or viol.get('found_sku', 'UNKNOWN')
+
+                        # Extract product name and brand from CV service violation (if present)
+                        product_name_from_cv = viol.get('product_name')
+                        brand_from_cv = viol.get('brand')
+
+                        details = viol.get('details', {})
+
+                        # If CV service already provided product_name/brand, use them
+                        if product_name_from_cv:
+                            details['product_name'] = product_name_from_cv
+                        if brand_from_cv:
+                            details['brand'] = brand_from_cv
+
+                        # Add both expected and found product names for misplaced violations
+                        if viol_type == 'misplaced':
+                            expected_sku = viol.get('expected_sku')
+                            found_sku = viol.get('found_sku')
+
+                            if found_sku in products_map:
+                                product = products_map[found_sku]
+                                details['product_name'] = product.get('name', 'Unknown Product')
+                                details['brand'] = product.get('brand', 'Unknown Brand')
+
+                            if expected_sku in products_map:
+                                expected_product = products_map[expected_sku]
+                                details['expected_product_name'] = expected_product.get('name', 'Unknown Product')
+                        else:
+                            # For other violation types, enrich with product info if not present
+                            if 'product_name' not in details or 'brand' not in details:
+                                if sku in products_map:
+                                    product = products_map[sku]
+                                    details['product_name'] = product.get('name', 'Unknown Product')
+                                    details['brand'] = product.get('brand', 'Unknown Brand')
+                                else:
+                                    details['product_name'] = 'Unknown Product'
+                                    details['brand'] = 'Unknown Brand'
+
+                        violations.append(Violation(
+                            type=viol_type,
+                            sku=sku,
+                            slot_id=viol.get('slot_id', ''),
+                            details=details
+                        ))
+
+                    print(f"✅ POG validation complete: {len(violations)} violations found")
+
         except Exception as e:
-            print(f"⚠️  Planogram compliance check error: {str(e)}")
+            print(f"⚠️  POG validation error: {str(e)}")
+            import traceback
+            traceback.print_exc()
 
-        # Use compliance violations if available, otherwise POG violations
-        final_violations = compliance_violations if compliance_violations else violations
+        # Step 3: Generate Recommendations from Violations
+        print(f"💡 Step 3: Generating recommendations from violations")
+        recommendations = []
+
+        # Use CV service recommendations if available (they include gap capacity calculations)
+        if 'cv_recommendations' in locals() and cv_recommendations:
+            print(f"✅ Using {len(cv_recommendations)} recommendations from CV service (with gap capacity)")
+            for cv_rec in cv_recommendations:
+                # Convert CV service recommendation format to API Recommendation format
+                rec_type = cv_rec.get('type', 'restock').upper()
+                priority = cv_rec.get('priority', 'medium').capitalize()
+                sku_id = cv_rec.get('sku_id', 'UNKNOWN')
+                product_name = cv_rec.get('product_name', '')
+                action = cv_rec.get('action', '')
+                details = cv_rec.get('details', {})
+
+                recommendations.append(Recommendation(
+                    type=rec_type,
+                    priority=priority,
+                    sku_id=sku_id,
+                    product_name=product_name,
+                    action=action,
+                    details=details
+                ))
+        else:
+            # Fallback: Generate recommendations from violations
+            print(f"⚠️  No CV service recommendations available, generating from violations")
+            for viol in violations:
+                rec_type = 'restock'
+                priority = 'medium'
+                action = ''
+
+                # Map violation type to recommendation
+                # Note: matcher.py returns lowercase types: 'missing', 'misplaced', 'unexpected', 'facings_short'
+                # Prepare recommendation details for action creation
+                rec_details = {
+                    'slot_id': viol.slot_id,
+                    'violation_type': viol.type
+                }
+
+                if viol.type == 'missing' or viol.type == 'out_of_stock':
+                    rec_type = 'RESTOCK'
+                    priority = 'High'
+                    action = f"Restock missing product in {viol.slot_id}"
+                    # Add facings info for quantity estimation
+                    if isinstance(viol.details, dict):
+                        rec_details['expected_facings'] = viol.details.get('expected_facings', 1)
+                        rec_details['needed'] = viol.details.get('expected_facings', 1)
+                elif viol.type == 'misplaced':
+                    rec_type = 'MOVE'
+                    priority = 'High'
+                    action = f"Move misplaced product to correct slot {viol.slot_id}"
+                    # Add from/to slot info
+                    rec_details['from_slot'] = viol.slot_id
+                    rec_details['to_slot'] = None  # Will be determined by action logic
+                elif viol.type == 'unexpected' or viol.type == 'unexpected_product':
+                    rec_type = 'REMOVE_OR_RELOCATE'
+                    priority = 'Medium'
+                    action = f"Remove unexpected product"
+                    rec_details['slot_id'] = None  # Unexpected products don't have expected slots
+                elif viol.type == 'facings_short':
+                    rec_type = 'ADD_FACINGS'
+                    priority = 'Medium'
+                    action = f"Add more facings for {viol.sku}"
+                    # Add shortage info
+                    if isinstance(viol.details, dict):
+                        rec_details['expected_facings'] = viol.details.get('expected_facings', 1)
+                        rec_details['found_facings'] = viol.details.get('found_facings', 0)
+                        rec_details['needed'] = viol.details.get('shortage', 1)
+
+                # Get product name from details
+                product_name = viol.details.get('product_name', '') if isinstance(viol.details, dict) else ''
+
+                recommendations.append(Recommendation(
+                    type=rec_type,
+                    priority=priority,
+                    sku_id=viol.sku,
+                    product_name=product_name,
+                    action=action,
+                    details=rec_details
+                ))
+
+        print(f"✅ Generated {len(recommendations)} recommendations")
+        final_violations = violations
 
         # Step 4: Save to Database
-        print(f"💾 Step 4: Saving results to svc-meta database")
+        print(f"💾 Step 4: Saving results to database")
         store_name = next((s.store_name for s in mock_db.STORES if s.store_id == store_id), f"Store {store_id}")
 
         new_scan = Scan(
@@ -317,202 +681,253 @@ async def upload_image(
             error_message=None
         )
 
-        # Save scan to svc-meta database
+        # Save scan to database
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                # Prepare quality_hints
-                hints_list = quality_hints if quality_hints else []
+            db = get_db()
 
-                # Save scan to svc-meta
-                scan_form_data = {
-                    'scan_id': scan_id,
-                    'store_id': store_id,
-                    'aisle': photos,
-                    'category': photos,
-                    'timestamp': timestamp,
-                    'image_url': f"/images/{filename}",
-                    'thumbnail_url': f"/images/{filename}",
-                    'quality_status': quality_status.value,
-                    'quality_metrics': json.dumps(quality_metrics.dict()),
-                    'quality_hints': json.dumps(hints_list),
-                    'total_detections': str(len(detections)),
-                    'total_violations': str(len(final_violations)),
-                    'processing_status': 'COMPLETED'
-                }
+            # Prepare quality_hints
+            hints_list = quality_hints if quality_hints else []
 
-                scan_response = await client.post('http://localhost:8001/scans', data=scan_form_data)
-                scan_response.raise_for_status()
-                print(f"✅ Scan saved to svc-meta database")
+            # Save scan
+            scan_insert_query = """
+                INSERT INTO scans (
+                    scan_id, store_id, aisle, category, timestamp,
+                    image_url, thumbnail_url, quality_status, quality_metrics,
+                    quality_hints, total_detections, total_violations, processing_status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+            db.execute_query(scan_insert_query, (
+                scan_id,
+                store_id,
+                photos,
+                photos,
+                timestamp,
+                f"/images/{filename}",
+                f"/images/{filename}",
+                quality_status.value,
+                json.dumps(quality_metrics.dict()),
+                json.dumps(hints_list),
+                len(detections),
+                len(final_violations),
+                'COMPLETED'
+            ))
+            print(f"✅ Scan saved to database")
 
-                # Save violations to svc-meta
-                for idx, violation in enumerate(final_violations):
-                    try:
-                        # Generate unique violation ID
-                        violation_id = f"{scan_id}_V{idx+1:03d}"
+            # Save detections
+            for idx, detection in enumerate(detections):
+                try:
+                    detection_id = f"{scan_id}_D{idx+1:03d}"
+                    bbox = detection.bbox if detection.bbox else [None, None, None, None]
 
-                        # Extract slot_id from details if available
-                        slot_id = violation.slot_id
-                        if not slot_id and isinstance(violation.details, dict):
-                            slot_id = violation.details.get('expected_position', f"slot_{idx+1}")
-                        if not slot_id:
-                            slot_id = f"slot_{idx+1}"
+                    # Convert bbox from [x, y, w, h] to [x1, y1, x2, y2] for database storage
+                    if bbox and bbox[0] is not None and bbox[2] is not None:
+                        x1, y1, w, h = bbox
+                        x2 = x1 + w
+                        y2 = y1 + h
+                        bbox_db = [x1, y1, x2, y2]
+                    else:
+                        bbox_db = [None, None, None, None]
 
-                        # Determine severity from details
-                        severity = 'medium'
-                        if isinstance(violation.details, dict):
-                            severity = violation.details.get('severity', 'medium')
+                    detection_insert_query = """
+                        INSERT INTO detections (
+                            detection_id, scan_id, sku_id, label, confidence,
+                            bbox_x1, bbox_y1, bbox_x2, bbox_y2, slot_id, depth_count
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """
+                    # Get depth_count from detection (default to 1 if not provided)
+                    depth_count = getattr(detection, 'depth_count', 1)
 
-                        # Get product info
-                        product_name = 'Unknown Product'
-                        brand = 'Unknown Brand'
-                        if isinstance(violation.details, dict):
-                            product_name = violation.details.get('product_name', product_name)
-                            brand = violation.details.get('brand', brand)
+                    db.execute_query(detection_insert_query, (
+                        detection_id,
+                        scan_id,
+                        detection.sku or 'UNKNOWN',
+                        detection.label or detection.sku,
+                        detection.conf,
+                        bbox_db[0],
+                        bbox_db[1],
+                        bbox_db[2],
+                        bbox_db[3],
+                        f"slot_{idx+1}",
+                        depth_count
+                    ))
+                except Exception as det_err:
+                    print(f"⚠️  Failed to save detection {idx+1}: {str(det_err)}")
 
-                        violation_form_data = {
-                            'violation_id': violation_id,
-                            'scan_id': scan_id,
-                            'violation_type': violation.type,
-                            'sku_id': violation.sku,
-                            'slot_id': slot_id,
-                            'severity': severity,
-                            'product_name': product_name,
-                            'brand': brand,
-                            'details': json.dumps(violation.details) if isinstance(violation.details, dict) else str(violation.details)
-                        }
+            print(f"✅ Saved {len(detections)} detections to database")
 
-                        violation_response = await client.post('http://localhost:8001/violations', data=violation_form_data)
-                        violation_response.raise_for_status()
-                    except Exception as viol_err:
-                        print(f"⚠️  Failed to save violation {idx+1}: {str(viol_err)}")
+            # Save violations
+            for idx, violation in enumerate(final_violations):
+                try:
+                    violation_id = f"{scan_id}_V{idx+1:03d}"
 
-                print(f"✅ Saved {len(final_violations)} violations to svc-meta database")
+                    # Extract slot_id from details if available
+                    slot_id = violation.slot_id
+                    if not slot_id and isinstance(violation.details, dict):
+                        slot_id = violation.details.get('expected_position', f"slot_{idx+1}")
+                    if not slot_id:
+                        slot_id = f"slot_{idx+1}"
 
-                # Save detections to svc-meta
-                for idx, detection in enumerate(detections):
-                    try:
-                        # Generate unique detection ID
-                        detection_id = f"{scan_id}_D{idx+1:03d}"
+                    # Determine severity from details
+                    severity = 'medium'
+                    if isinstance(violation.details, dict):
+                        severity = violation.details.get('severity', 'medium')
 
-                        # Extract bbox if available
-                        bbox = detection.bbox if detection.bbox else [None, None, None, None]
+                    # Get product info
+                    product_name = 'Unknown Product'
+                    brand = 'Unknown Brand'
+                    if isinstance(violation.details, dict):
+                        product_name = violation.details.get('product_name', product_name)
+                        brand = violation.details.get('brand', brand)
 
-                        detection_form_data = {
-                            'detection_id': detection_id,
-                            'scan_id': scan_id,
-                            'sku_id': detection.sku or 'UNKNOWN',
-                            'label': detection.label or detection.sku,
-                            'confidence': str(detection.conf),
-                            'bbox_x1': str(bbox[0]) if bbox[0] is not None else None,
-                            'bbox_y1': str(bbox[1]) if bbox[1] is not None else None,
-                            'bbox_x2': str(bbox[2]) if bbox[2] is not None else None,
-                            'bbox_y2': str(bbox[3]) if bbox[3] is not None else None,
-                            'slot_id': f"slot_{idx+1}"
-                        }
+                    violation_insert_query = """
+                        INSERT INTO violations (
+                            violation_id, scan_id, violation_type, sku_id,
+                            slot_id, severity, product_name, brand, details
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """
+                    db.execute_query(violation_insert_query, (
+                        violation_id,
+                        scan_id,
+                        violation.type,
+                        violation.sku,
+                        slot_id,
+                        severity,
+                        product_name,
+                        brand,
+                        json.dumps(violation.details) if isinstance(violation.details, dict) else str(violation.details)
+                    ))
+                except Exception as viol_err:
+                    print(f"⚠️  Failed to save violation {idx+1}: {str(viol_err)}")
 
-                        # Remove None values
-                        detection_form_data = {k: v for k, v in detection_form_data.items() if v is not None}
+            print(f"✅ Saved {len(final_violations)} violations to database")
 
-                        detection_response = await client.post('http://localhost:8001/detections', data=detection_form_data)
-                        detection_response.raise_for_status()
-                    except Exception as det_err:
-                        print(f"⚠️  Failed to save detection {idx+1}: {str(det_err)}")
+            # Save recommendations
+            for idx, recommendation in enumerate(recommendations):
+                try:
+                    recommendation_id = f"{scan_id}_R{idx+1:03d}"
 
-                print(f"✅ Saved {len(detections)} detections to svc-meta database")
+                    recommendation_insert_query = """
+                        INSERT INTO recommendations (
+                            recommendation_id, scan_id, type, priority, sku_id,
+                            product_name, action, details
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """
+                    db.execute_query(recommendation_insert_query, (
+                        recommendation_id,
+                        scan_id,
+                        recommendation.type,
+                        recommendation.priority,
+                        recommendation.sku_id,
+                        recommendation.product_name,
+                        recommendation.action,
+                        json.dumps(recommendation.details) if recommendation.details else None
+                    ))
+                except Exception as rec_err:
+                    print(f"⚠️  Failed to save recommendation {idx+1}: {str(rec_err)}")
 
-                # Save recommendations to svc-meta
-                for idx, rec in enumerate(recommendations):
-                    try:
-                        # Generate unique recommendation ID
-                        recommendation_id = f"{scan_id}_R{idx+1:03d}"
+            print(f"✅ Saved {len(recommendations)} recommendations to database")
 
-                        recommendation_form_data = {
-                            'recommendation_id': recommendation_id,
-                            'scan_id': scan_id,
-                            'type': rec.type.upper(),
-                            'priority': rec.priority.lower(),
-                            'sku_id': rec.sku_id or 'UNKNOWN',
-                            'product_name': rec.product_name or '',
-                            'action': rec.action,
-                            'details': json.dumps({'recommendation_type': rec.type, 'action': rec.action})
-                        }
+            # Automatically create actions from recommendations
+            from datetime import timedelta
 
-                        # Remove None values
-                        recommendation_form_data = {k: v for k, v in recommendation_form_data.items() if v is not None}
+            for idx, recommendation in enumerate(recommendations):
+                try:
+                    action_id = f"{scan_id}_A{idx+1:03d}"
 
-                        recommendation_response = await client.post('http://localhost:8001/recommendations', data=recommendation_form_data)
-                        recommendation_response.raise_for_status()
-                    except Exception as rec_err:
-                        print(f"⚠️  Failed to save recommendation {idx+1}: {str(rec_err)}")
+                    # Map recommendation type to action type
+                    action_type_map = {
+                        'RESTOCK': 'RESTOCK',
+                        'MOVE': 'MOVE',
+                        'REMOVE_OR_RELOCATE': 'REMOVE',
+                        'ADD_FACINGS': 'ADD_FACINGS',
+                        'REPRINT_LABEL': 'REPRINT_LABEL'
+                    }
+                    action_type = action_type_map.get(recommendation.type, recommendation.type)
 
-                print(f"✅ Saved {len(recommendations)} recommendations to svc-meta database")
+                    # Calculate due_by based on priority
+                    default_due_hours = pog_config.get('rules', {}).get('default_due_hours', 24)
+                    due_by = datetime.now() + timedelta(hours=default_due_hours)
 
-                # Convert recommendations to actions and save to svc-meta
-                for idx, rec in enumerate(recommendations):
-                    try:
-                        from datetime import timedelta
+                    # Get slot_id from recommendation details if available
+                    slot_id = None
+                    from_slot = None
+                    to_slot = None
+                    qty_estimate = None
+                    needed = None
 
-                        # Generate unique action ID
-                        action_id = f"{scan_id}_A{idx+1:03d}"
+                    if hasattr(recommendation, 'details') and isinstance(recommendation.details, dict):
+                        slot_id = recommendation.details.get('slot_id')
+                        from_slot = recommendation.details.get('from_slot')
+                        to_slot = recommendation.details.get('to_slot')
+                        qty_estimate = recommendation.details.get('qty_estimate')
+                        needed = recommendation.details.get('needed')
 
-                        # Map recommendation type to action type
-                        action_type_map = {
-                            'restock': 'RESTOCK',
-                            'move': 'MOVE',
-                            'reorder': 'REORDER',
-                            'add_facings': 'ADD_FACINGS',
-                            'remove': 'REMOVE_OR_RELOCATE',
-                            'remove_excess': 'REMOVE_EXCESS',
-                            'relabel': 'REPRINT_LABEL'
-                        }
-                        action_type = action_type_map.get(rec.type.lower(), 'RESTOCK')
+                    action_insert_query = """
+                        INSERT INTO actions (
+                            action_id, scan_id, store_id, aisle, action_type, priority, status,
+                            sku_id, slot_id, description, details, qty_estimate, needed,
+                            from_slot, to_slot, due_by, completed_at, completed_by
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """
+                    db.execute_query(action_insert_query, (
+                        action_id,
+                        scan_id,
+                        store_id,
+                        photos,  # aisle/category
+                        action_type,
+                        recommendation.priority,
+                        'OPEN',  # Initial status
+                        recommendation.sku_id,
+                        slot_id,
+                        recommendation.action,  # Human-readable description
+                        None,  # details field (optional)
+                        qty_estimate,
+                        needed,
+                        from_slot,
+                        to_slot,
+                        due_by.isoformat(),
+                        None,  # completed_at
+                        None   # completed_by
+                    ))
+                except Exception as action_err:
+                    print(f"⚠️  Failed to create action {idx+1}: {str(action_err)}")
 
-                        # Set priority based on recommendation priority
-                        priority_map = {
-                            'high': 'High',
-                            'medium': 'Medium',
-                            'low': 'Low'
-                        }
-                        priority = priority_map.get(rec.priority.lower(), 'Medium')
-
-                        # Calculate due date (2 days from now for high priority, 5 days for others)
-                        days_to_complete = 2 if priority == 'High' else 5
-                        due_by = (datetime.now() + timedelta(days=days_to_complete)).isoformat()
-
-                        action_form_data = {
-                            'action_id': action_id,
-                            'scan_id': scan_id,
-                            'store_id': store_id,
-                            'aisle': photos,
-                            'action_type': action_type,
-                            'priority': priority,
-                            'status': 'OPEN',
-                            'sku_id': rec.sku_id or 'UNKNOWN',
-                            'slot_id': f"slot_{idx+1}",
-                            'description': f"{rec.action} - {rec.product_name or rec.sku_id}",
-                            'details': json.dumps({'recommendation_type': rec.type, 'action': rec.action}),
-                            'due_by': due_by
-                        }
-
-                        # Add optional fields based on action type
-                        if action_type == 'RESTOCK':
-                            action_form_data['qty_estimate'] = '5'
-                        elif action_type == 'ADD_FACINGS':
-                            action_form_data['needed'] = '2'
-
-                        action_response = await client.post('http://localhost:8001/actions', data=action_form_data)
-                        action_response.raise_for_status()
-                    except Exception as action_err:
-                        print(f"⚠️  Failed to save action {idx+1}: {str(action_err)}")
-
-                print(f"✅ Saved {len(recommendations)} actions to svc-meta database")
+            print(f"✅ Created {len(recommendations)} actions from recommendations")
 
         except Exception as db_err:
             print(f"⚠️  Database save error: {str(db_err)}")
+            import traceback
+            traceback.print_exc()
             # Still add to mock_db as fallback
             mock_db.MOCK_SCANS.insert(0, new_scan)
 
+        # Old HTTP-based save code removed - now using direct database operations above
+
         print(f"✅ Processing complete for scan {scan_id}: {len(detections)} detections, {len(final_violations)} violations")
+
+        # Convert detections to dict format
+        detections_dict_list = []
+        for det in detections:
+            det_dict = {
+                'sku': det.sku,
+                'label': det.label,
+                'bbox': det.bbox,
+                'conf': det.conf
+            }
+            # Include depth_count if available (from depth estimator)
+            if hasattr(det, 'depth_count') and det.depth_count is not None:
+                det_dict['depth_count'] = det.depth_count
+            detections_dict_list.append(det_dict)
+
+        # Convert violations to dict format
+        violations_dict_list = []
+        for viol in final_violations:
+            violations_dict_list.append(viol.model_dump() if hasattr(viol, 'model_dump') else viol.dict())
+
+        # Convert recommendations to dict format
+        recommendations_dict_list = []
+        for rec in recommendations:
+            recommendations_dict_list.append(rec.model_dump() if hasattr(rec, 'model_dump') else rec.dict())
 
         # Return complete results
         return ImageUploadResponse(
@@ -525,7 +940,12 @@ async def upload_image(
             file_path=str(file_path),
             detections_count=len(detections),
             violations_count=len(final_violations),
-            recommendations_count=len(recommendations)
+            recommendations_count=len(recommendations),
+            detections=detections_dict_list,
+            violations=violations_dict_list,
+            recommendations=recommendations_dict_list,
+            total_detections=len(detections),
+            total_violations=len(final_violations)
         )
 
     except HTTPException:
@@ -550,11 +970,13 @@ async def check_quality(file: UploadFile = File(...)):
 
         try:
             # Forward to CV service quality check
+            # Use environment variable or fallback to localhost for local development
+            cv_service_url = os.getenv('CV_SERVICE_URL', 'http://localhost:8001')
             async with httpx.AsyncClient(timeout=5.0) as client:
                 with open(temp_path, 'rb') as f:
                     files = {'file': ('image.jpg', f, 'image/jpeg')}
                     response = await client.post(
-                        'http://localhost:8002/quality',
+                        f'{cv_service_url}/quality',
                         files=files
                     )
                     response.raise_for_status()

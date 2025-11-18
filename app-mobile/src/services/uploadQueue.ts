@@ -207,17 +207,23 @@ class UploadQueueManager {
       );
 
       if (result.success) {
-        console.log(`[SUCCESS] Upload completed: ${upload.id}`, result);
+        const scanId = result.scanId || result.scan_id;
+        console.log(`[SUCCESS] Upload completed: ${upload.id}, scanId: ${scanId}`);
 
+        // Since backend processing is synchronous, scan is already completed
+        // Mark as completed immediately
         await this.updateUpload(upload.id, {
           status: 'completed',
           progress: 100,
-          scanId: result.scanId || result.scan_id,  // Handle both scanId and scan_id
+          scanId: scanId,
         });
 
-        // Keep completed uploads in queue as permanent history
-        // User can manually clear them with "Clear ALL" button
-        console.log(`[QUEUE] Upload marked as completed and will remain in history: ${upload.id}`);
+        // Remove from queue after 2 seconds so user can see completion status
+        // Then it will appear in "Database Scans" section
+        setTimeout(async () => {
+          await this.removeFromQueue(upload.id);
+          console.log(`[QUEUE] Removed completed upload from queue: ${upload.id}`);
+        }, 2000);
       } else {
         throw new Error(result.message || 'Upload failed');
       }

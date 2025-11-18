@@ -23,7 +23,7 @@ RetailShelf Intelligence Platform is a comprehensive retail shelf management sys
 
 - **Automated Shelf Auditing:** Mobile image capture with real-time quality feedback
 - **AI-Powered Detection:** YOLOv8 + GPT-4 Vision for product recognition
-- **Planogram Compliance:** Automated checking against expected layouts
+- **Planogram Compliance:** Automated checking against expected layouts (integrated POG matching)
 - **Task Management:** Action items generated from compliance violations
 - **Analytics Dashboard:** Real-time KPIs, trends, and store performance metrics
 - **Multi-Store Support:** Regional and store-level management
@@ -37,19 +37,19 @@ RetailShelf Intelligence Platform is a comprehensive retail shelf management sys
 └────────────────┬────────────────────────┬───────────────────┘
                  │                        │
 ┌────────────────▼────────────────────────▼───────────────────┐
-│                   API Gateway (svc-api)                     │
-│           Orchestration • Auth • File Serving               │
-└────┬───────────────────┬──────────────────┬────────────────┘
-     │                   │                  │
-┌────▼─────┐  ┌──────────▼──────┐  ┌───────▼────────────────┐
-│  svc-cv  │  │   svc-rules    │  │     svc-meta          │
-│  Vision  │  │  POG Engine    │  │  Data & Auth          │
-└──────────┘  └─────────────────┘  └───────────────────────┘
-     │                                       │
-     │                                       │
-┌────▼─────────────┐              ┌─────────▼──────┐  ┌─▼──┐
-│  OpenAI GPT-4V   │              │ SQLite Database│  │Files│
-└──────────────────┘              └────────────────┘  └────┘
+│               API Service (svc-api:8000)                    │
+│   Orchestration • Auth • Metadata • POG • File Serving      │
+└────┬────────────────────────────────────────────────────────┘
+     │
+┌────▼─────────────┐
+│  svc-cv:8001     │
+│  Vision Service  │
+└──────────────────┘
+     │
+     │
+┌────▼─────────────┐              ┌─────────────────┐  ┌─────┐
+│  OpenAI GPT-4V   │              │ SQLite Database │  │Files│
+└──────────────────┘              └─────────────────┘  └─────┘
 ```
 
 ---
@@ -74,42 +74,30 @@ RetailShelf Intelligence Platform is a comprehensive retail shelf management sys
 - Action management and bulk operations
 - Multi-store analytics
 
-### 2. API Gateway Layer
+### 2. API Service Layer
 
 **svc-api (Port 8000)**
 - FastAPI-based orchestration service
 - Coordinates image processing pipeline
-- Authentication middleware (JWT)
+- Authentication & authorization (JWT)
+- Product catalog & metadata management
+- Scan, violation, detection storage
+- Action lifecycle management
+- Analytics computation
+- POG (Planogram) matching engine
 - Static file serving for uploaded images
-- Celery task queue integration
 - Error handling and logging
 
-### 3. Processing Services Layer
+### 3. Computer Vision Layer
 
-**svc-cv (Port 8002)**
+**svc-cv (Port 8001)**
 - Computer Vision microservice
 - YOLOv8 object detection
 - GPT-4 Vision API integration
 - EasyOCR price reading
 - Image quality assessment
-- Planogram compliance checking
 
-**svc-rules (Port 8003)**
-- POG (Planogram) validation engine
-- Rule-based comparison logic
-- Referenced but implementation abstracted
-
-### 4. Data Services Layer
-
-**svc-meta (Port 8001)**
-- Product catalog management
-- User authentication and authorization
-- Scan, violation, detection storage
-- Action lifecycle management
-- Analytics computation
-- SQLite/PostgreSQL abstraction
-
-### 5. Infrastructure Layer
+### 4. Infrastructure Layer
 
 **SQLite Database**
 - Primary data store (development)
@@ -132,39 +120,51 @@ RetailShelf Intelligence Platform is a comprehensive retail shelf management sys
 
 ## Service Descriptions
 
-### svc-api (API Gateway & Orchestrator)
+### svc-api (Consolidated API Service)
 
 **Responsibilities:**
 - Image upload endpoint with multipart form handling
 - **Synchronous processing pipeline** (immediate results):
-  1. CV detection → svc-cv
-  2. POG validation → svc-rules
-  3. Compliance checking → svc-cv
-  4. Database persistence → svc-meta
-- JWT token validation
+  1. CV detection → svc-cv (HTTP call)
+  2. POG validation → internal POG matcher (Hungarian algorithm)
+  3. Violation detection → internal rule engine
+  4. Database persistence → internal database module
+- JWT token generation & validation
+- Product catalog management
+- User authentication & authorization
+- Scan, violation, detection storage
+- Action lifecycle management
+- Analytics computation
 - Static file serving (`/images/{filename}`)
 - Returns complete results in single request (~1.5-2 seconds)
 
 **Key Endpoints:**
 - `POST /api/v1/images/upload` - Upload shelf image
 - `POST /api/v1/images/check-quality` - Real-time quality check
-- `GET /api/stores` - List accessible stores
-- `GET /api/scans` - List scans with filters
-- `GET /api/actions` - Manage action items
-- `PATCH /api/actions/{action_id}` - Update action status
+- `POST /auth/login` - User authentication
+- `POST /auth/refresh` - Token refresh
+- `GET /auth/me` - Current user info
+- `GET /meta/products` - Product catalog
+- `POST /meta/products/bulk` - Bulk product upload
+- `GET /scans` - List scans with filters
+- `GET /violations` - Violation history
+- `GET /actions` - Action items
+- `PATCH /actions/{action_id}` - Update action status
+- `GET /analytics/kpis` - Dashboard KPIs
+- `GET /analytics/trends` - Trend data
+- `GET /stores` - List accessible stores
 
 **Dependencies:**
-- svc-cv (HTTP calls via httpx)
-- svc-rules (HTTP calls via httpx)
-- svc-meta (HTTP calls via httpx)
+- svc-cv (HTTP calls via httpx for detection only)
+- SQLite database (internal)
 - File system (image storage)
 
 **Configuration:**
 ```python
-CV_SERVICE_URL = "http://localhost:8002"
-RULES_SERVICE_URL = "http://localhost:8003"
-META_SERVICE_URL = "http://localhost:8001"
+CV_SERVICE_URL = "http://svc-cv:8001"
+SQLITE_PATH = "/data/metadata.db"
 UPLOAD_DIR = "/data/uploads"
+SECRET_KEY = "your-secret-key"
 # Note: Processing is synchronous - no queue/async workers
 ```
 
@@ -208,20 +208,18 @@ Image → YOLO (detect bboxes) → VLM (identify each product) → OCR (fallback
 
 For detailed CV architecture, see [ARCHITECTURE.md](./ARCHITECTURE.md)
 
----
+**POG Module (Integrated):**
+- Planogram matching using Hungarian algorithm
+- Detection-to-slot assignment with IoU scoring
+- Violation detection (missing, misplaced, unexpected)
+- Rule engine for action generation
+- Configuration: `/svc-api/config/pog_config.yml`
 
-### svc-meta (Metadata & Database Service)
-
-**Responsibilities:**
-- Product catalog CRUD operations
-- Planogram management and store mappings
-- User authentication (login, token refresh)
-- JWT token generation (access: 1h, refresh: 7d)
-- Scan storage and retrieval
-- Violation, detection, recommendation persistence
-- Action lifecycle (creation, updates, completion)
-- Analytics computation (KPIs, trends, compliance)
-- Role-based access control
+**Database Module (Integrated):**
+- SQLite connection management
+- Context manager pattern for transactions
+- Schema: products, planograms, users, scans, violations, detections, actions
+- Migrations in `/svc-api/database/migrations/`
 
 ---
 
@@ -261,7 +259,12 @@ For detailed CV architecture, see [ARCHITECTURE.md](./ARCHITECTURE.md)
 | Validation | Pydantic | 2.5.3 | Data validation and settings |
 | Auth | python-jose | 3.3.0 | JWT encoding/decoding |
 | Auth | passlib | 1.7.4 | Password hashing (bcrypt) |
-| HTTP Client | httpx | 0.26.0 | Async HTTP client (for service calls) |
+| Auth | bcrypt | 4.1.2 | Password hashing |
+| HTTP Client | httpx | 0.26.0 | Async HTTP client (for CV service calls) |
+| Database | sqlite3 | Built-in | SQLite database |
+| POG Matching | numpy | >=1.24.0 | Array operations |
+| POG Matching | scipy | >=1.10.0 | Hungarian algorithm (linear_sum_assignment) |
+| Configuration | pyyaml | 6.0.1 | POG config parsing |
 
 ### svc-cv (Computer Vision)
 
@@ -274,15 +277,6 @@ For detailed CV architecture, see [ARCHITECTURE.md](./ARCHITECTURE.md)
 | AI | openai | >=1.12.0 | GPT-4 Vision API |
 | Arrays | numpy | 1.26.4 | Numerical operations |
 
-### svc-meta (Data Service)
-
-| Category | Technology | Version | Purpose |
-|----------|-----------|---------|---------|
-| Framework | FastAPI | 0.104.1 | Web framework |
-| Server | Uvicorn | 0.24.0 | ASGI server |
-| Database | psycopg2-binary | 2.9.9 | PostgreSQL driver |
-| Database | sqlite3 | Built-in | SQLite (development) |
-| Validation | pydantic | 2.5.0 | Data models |
 
 ---
 
@@ -297,53 +291,55 @@ Mobile App
     │ Header: Authorization: Bearer token
     │ (Processing happens synchronously - returns when complete)
     ▼
-┌─────────────────────────────────┐
-│ svc-api (Port 8000)             │
-│ 1. Validate JWT token           │
-│ 2. Save image to /data/uploads/ │
-└────┬────────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│ svc-api (Port 8000)                                         │
+│ 1. Validate JWT token (internal auth module)               │
+│ 2. Save image to /data/uploads/                            │
+└────┬────────────────────────────────────────────────────────┘
      │
      │ Step 1: CV Detection
-     │ POST /predict
+     │ POST /predict (HTTP call to svc-cv)
      ▼
-┌─────────────────────────────────┐
-│ svc-cv (Port 8002)              │
-│ 1. YOLO bbox detection          │
-│ 2. VLM product identification   │
-│ 3. OCR fallback (if needed)     │
-│ 4. Quality metrics calculation  │
-│ Returns: {detections, quality}  │
-└────┬────────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│ svc-cv (Port 8001)                                          │
+│ 1. YOLO bbox detection                                      │
+│ 2. VLM product identification                               │
+│ 3. OCR fallback (if needed)                                 │
+│ 4. Quality metrics calculation                              │
+│ Returns: {detections, quality}                              │
+└────┬────────────────────────────────────────────────────────┘
      │
      ▼
-┌─────────────────────────────────┐
-│ svc-api                         │
-│ Step 2: POG Validation          │
-│ POST /compare → svc-rules       │
-│ Returns: {violations}           │
-└────┬────────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│ svc-api (Port 8000)                                         │
+│ Step 2: POG Validation (internal POG matcher)               │
+│ - Fetch planogram from database                             │
+│ - Fetch top SKUs from database                              │
+│ - Run Hungarian algorithm for detection-to-slot matching    │
+│ - Detect violations (missing, misplaced, unexpected)        │
+│ Returns: {matched_slots, unmatched_slots, violations}       │
+└────┬────────────────────────────────────────────────────────┘
      │
      ▼
-┌─────────────────────────────────┐
-│ svc-api                         │
-│ Step 3: Compliance Check        │
-│ POST /planogram/check → svc-cv  │
-│ Returns: {violations,           │
-│          recommendations,       │
-│          compliance_score}      │
-└────┬────────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│ svc-api (Port 8000)                                         │
+│ Step 3: Action Generation (internal rule engine)            │
+│ - Convert violations to action items                        │
+│ - Assign priorities (high, medium, low)                     │
+│ - Calculate due times                                       │
+│ Returns: {actions}                                          │
+└────┬────────────────────────────────────────────────────────┘
      │
      ▼
-┌─────────────────────────────────┐
-│ svc-api                         │
-│ Step 4: Database Persistence    │
-│ Multiple POST to svc-meta:      │
-│ - POST /scans                   │
-│ - POST /violations              │
-│ - POST /detections              │
-│ - POST /recommendations         │
-│ - POST /actions                 │
-└────┬────────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│ svc-api (Port 8000)                                         │
+│ Step 4: Database Persistence (internal database module)     │
+│ - INSERT INTO scans                                         │
+│ - INSERT INTO violations                                    │
+│ - INSERT INTO detections                                    │
+│ - INSERT INTO recommendations                               │
+│ - INSERT INTO actions                                       │
+└────┬────────────────────────────────────────────────────────┘
      │
      ▼
 Mobile App receives complete response:
@@ -365,8 +361,8 @@ Total processing time: ~1.5-2 seconds
 Client App → POST /auth/login
             {email, password}
               ↓
-svc-meta validates:
-1. Query user from database
+svc-api validates:
+1. Query user from database (internal)
 2. Verify password (bcrypt)
 3. Generate access_token (1h)
 4. Generate refresh_token (7d)
@@ -433,8 +429,6 @@ Response 200:
 }
 ```
 
-### svc-meta Endpoints
-
 #### Authentication
 
 **Login:**
@@ -458,6 +452,18 @@ Response 200:
     "role": "store_manager",
     "store_ids": ["SG001", "SG002"]
   }
+}
+```
+
+**Refresh Token:**
+```http
+POST /auth/refresh
+Authorization: Bearer <refresh_token>
+
+Response 200:
+{
+  "access_token": "eyJ...",
+  "token_type": "bearer"
 }
 ```
 
@@ -559,7 +565,7 @@ CREATE TABLE actions (
 );
 ```
 
-For complete schema, see inline documentation in [svc-meta/models.py](../svc-meta/models.py)
+For complete schema, see inline documentation in [svc-api/models.py](../svc-api/models.py) and SQL migrations in [svc-api/database/migrations/](../svc-api/database/migrations/)
 
 ---
 
@@ -675,33 +681,29 @@ For complete schema, see inline documentation in [svc-meta/models.py](../svc-met
 
 **Active Services:**
 ```
-svc-api (port 8000)    # API gateway - synchronous processing
-svc-cv (port 8002)     # Computer vision service
-svc-meta (port 8001)   # Data service with SQLite
-svc-rules (port 8003)  # POG validation
+svc-api (port 8000)    # Consolidated API service (auth, metadata, POG, orchestration)
+svc-cv (port 8001)     # Computer vision service
 ```
 
 **Storage:**
 ```
-/data/uploads/         # Shelf images
-svc-meta/metadata.db   # SQLite database
-svc-cv/models/         # ML model cache
+/data/uploads/           # Shelf images
+/data/metadata.db        # SQLite database
+/svc-cv/models/          # ML model cache (YOLO, VLM)
 ```
 
-**No Docker Compose** - Services run directly (development mode)
+**Deployment Options:**
+- Docker Compose (infra/docker-compose.yml) - recommended
+- Manual service startup for development
 
 ### Startup Sequence
 
 ```
-1. Start svc-meta (loads SQLite DB)
+1. Start svc-cv (loads YOLO + VLM models)
    ↓
-2. Start svc-cv (loads YOLO + VLM models)
+2. Start svc-api (initializes database, POG services)
    ↓
-3. Start svc-rules (POG engine)
-   ↓
-4. Start svc-api (connects to all services)
-   ↓
-5. System ready - accepts upload requests
+3. System ready - accepts upload requests
 ```
 
 ### Health Checks
@@ -711,9 +713,6 @@ svc-cv/models/         # ML model cache
 curl http://localhost:8000/health
 
 # CV Service
-curl http://localhost:8002/health
-
-# Meta Service
 curl http://localhost:8001/health
 ```
 
@@ -785,47 +784,56 @@ curl http://localhost:8001/health
 2. **Real-time Updates:** WebSocket for live progress tracking
 3. **Advanced Analytics:** Predictive forecasting, anomaly detection
 4. **Database:** Migrate to PostgreSQL for multi-user production use
-5. **Scalability:** Horizontal scaling, load balancers, Docker Compose
+5. **Scalability:** Horizontal scaling, load balancers
 6. **ML Improvements:** Fine-tuned models, 3D planogram visualization
 7. **Mobile:** Offline-first architecture, AR overlay, voice commands
 
 ---
 
-## Note: Docker Compose vs Current Setup
+## Architecture Evolution
 
-### Docker Compose Configuration Available
+### Before Consolidation (6 Services)
+- svc-api: Orchestration only
+- svc-cv: Computer vision
+- svc-meta: Metadata & auth
+- svc-pog: POG matching
+- svc-rules: Business rules
+- dashboard: Streamlit analytics
 
-A complete **Docker Compose setup** exists in `infra/docker-compose.yml` with:
-- PostgreSQL 16 Alpine (database)
-- Redis 7 Alpine (cache & broker)
-- Celery Workers (async processing)
-- All services containerized
-- Production-ready configuration
+### After Consolidation (2 Services)
+- **svc-api (Port 8000):** Consolidated service containing:
+  - Orchestration
+  - Authentication & authorization
+  - Metadata management
+  - POG matching (Hungarian algorithm)
+  - Business rules engine
+  - Database operations
+- **svc-cv (Port 8001):** Computer vision only
 
-### Current Development Setup (What's Running)
-
-**Active implementation uses:**
-- ✅ Direct service execution (no containers)
-- ✅ SQLite database (`svc-meta/metadata.db`)
-- ✅ Synchronous processing (no Celery/Redis)
-- ✅ Simpler deployment for development/demo
-
-**Why this approach?**
-- Faster iteration during development
-- Simpler debugging (direct process logs)
-- No Docker overhead
-- Good for hackathon/demo/POC
-
-**Code exists but not used:**
-- `svc-api/celery_app.py` - Celery configuration
-- `svc-api/tasks.py` - Async task definitions
-- These are **not imported** in `main.py`
-
-The Docker Compose setup is ready for **future production deployment** when scaling is needed.
+### Benefits
+- Simpler deployment (2 services vs 6)
+- Reduced network overhead (eliminated HTTP hops)
+- Easier maintenance
+- Lower infrastructure costs
+- Faster processing (direct function calls)
 
 ---
 
-*Last Updated: 2025-01-17*
-*Updated: 2025-01-17 to reflect actual running configuration*
+## Note: Docker Compose Configuration
+
+A complete **Docker Compose setup** exists in `infra/docker-compose.yml` with:
+- svc-api and svc-cv containerized
+- Development and production overlays
+- Volume mounts for data persistence
+- Network configuration
+
+**Current deployment options:**
+- ✅ Docker Compose (recommended)
+- ✅ Manual service startup (development)
+
+---
+
+*Last Updated: 2025-11-17*
+*Updated to reflect consolidated 2-service architecture*
 *For CV Architecture details, see [ARCHITECTURE.md](./ARCHITECTURE.md)*
 *For Architecture Diagram, see [architecture-diagram.md](./architecture-diagram.md)*

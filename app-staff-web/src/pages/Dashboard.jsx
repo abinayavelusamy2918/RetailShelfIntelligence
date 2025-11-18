@@ -48,20 +48,23 @@ export default function Dashboard() {
   const [actionTypeFilter, setActionTypeFilter] = useState(null);
   const [severityFilter, setSeverityFilter] = useState(null);
 
+  // Store filter for regional managers
+  const [selectedStoreId, setSelectedStoreId] = useState(null);
+
   useEffect(() => {
     fetchDashboardData();
 
     // Auto-refresh every 30 seconds
     const interval = setInterval(fetchDashboardData, 30000);
     return () => clearInterval(interval);
-  }, [dateFrom, dateTo]);
+  }, [dateFrom, dateTo, selectedStoreId]);
 
   useEffect(() => {
     // Fetch actions by day when on actions tab or filters change
     if (activeTab === 'actions') {
       fetchActionsByDay();
     }
-  }, [activeTab, dateFrom, dateTo, actionTypeFilter, severityFilter]);
+  }, [activeTab, dateFrom, dateTo, actionTypeFilter, severityFilter, selectedStoreId]);
 
   const fetchDashboardData = async () => {
     setLoading(true);
@@ -71,14 +74,27 @@ export default function Dashboard() {
         to_date: dateTo
       };
 
-      // Fetch all analytics data in parallel
-      const [kpis, trends, actionTypes, compliance, storePerf] = await Promise.all([
+      // Add store filter for regional managers if a specific store is selected
+      if (user?.role === 'regional_manager' && selectedStoreId) {
+        params.store_id = selectedStoreId;
+      }
+
+      // Fetch analytics data in parallel
+      // Only fetch store performance for regional managers
+      const promises = [
         analyticsAPI.getKPIs(params),
-        analyticsAPI.getTrends({ days: 7 }),
+        analyticsAPI.getTrends({ days: 7, ...params }),
         analyticsAPI.getActionsByType(params),
-        analyticsAPI.getCompliance(params),
-        analyticsAPI.getStorePerformance(params)
-      ]);
+        analyticsAPI.getCompliance(params)
+      ];
+
+      // Only regional managers can access store performance
+      if (user?.role === 'regional_manager') {
+        promises.push(analyticsAPI.getStorePerformance(params));
+      }
+
+      const results = await Promise.all(promises);
+      const [kpis, trends, actionTypes, compliance, storePerf] = results;
 
       setKpiData({
         totalActions: kpis.total_actions,
@@ -89,7 +105,11 @@ export default function Dashboard() {
       setTrendData(trends);
       setActionsByType(actionTypes);
       setComplianceData(compliance);
-      setStorePerformance(storePerf);
+
+      // Only set store performance if user is regional manager
+      if (user?.role === 'regional_manager' && storePerf) {
+        setStorePerformance(storePerf);
+      }
 
       setLoading(false);
     } catch (error) {
@@ -107,9 +127,11 @@ export default function Dashboard() {
         status: 'OPEN', // Only show open actions
       };
 
-      // Add store_id filter for staff users
+      // Add store_id filter for staff users OR if regional manager has selected a specific store
       if (user?.store_ids?.length > 0 && user.role === 'store_staff') {
         params.store_id = user.store_ids[0];
+      } else if (user?.role === 'regional_manager' && selectedStoreId) {
+        params.store_id = selectedStoreId;
       }
 
       // Add action type filter if set
@@ -374,48 +396,83 @@ export default function Dashboard() {
       case 'actions':
         return (
           <div style={{ marginTop: '1rem' }}>
-            {/* Filter Indicator */}
-            {(actionTypeFilter || severityFilter) && (
-              <div style={{
-                marginBottom: '1rem',
-                padding: '1rem',
-                backgroundColor: '#eff6ff',
-                border: '1px solid #3b82f6',
-                borderRadius: '8px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between'
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <Info size={18} style={{ color: '#3b82f6' }} />
-                  <span style={{ fontSize: '14px', fontWeight: '500', color: '#1e40af' }}>
-                    Filters Active:
-                    {actionTypeFilter && ` Action Type: ${ACTION_TYPE_NAMES[actionTypeFilter] || actionTypeFilter}`}
-                    {actionTypeFilter && severityFilter && ' • '}
-                    {severityFilter && ` Priority: ${severityFilter}`}
-                  </span>
+            {/* Filter Controls */}
+            <div className="card" style={{ marginBottom: '1.5rem' }}>
+              <div style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                <div style={{ flex: '1', minWidth: '200px' }}>
+                  <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: '#374151', marginBottom: '0.5rem' }}>
+                    Action Type
+                  </label>
+                  <select
+                    value={actionTypeFilter || ''}
+                    onChange={(e) => setActionTypeFilter(e.target.value || null)}
+                    className="filter-input"
+                    style={{
+                      width: '100%',
+                      padding: '0.5rem',
+                      borderRadius: '6px',
+                      border: '1px solid #d1d5db',
+                      fontSize: '14px'
+                    }}
+                  >
+                    <option value="">All Types</option>
+                    <option value="RESTOCK">Restock</option>
+                    <option value="MOVE">Move</option>
+                    <option value="REORDER">Reorder</option>
+                    <option value="REMOVE_EXCESS">Remove Excess</option>
+                    <option value="ADD_FACINGS">Add Facings</option>
+                    <option value="REPRINT_LABEL">Reprint Label</option>
+                  </select>
                 </div>
-                <button
-                  onClick={clearFilters}
-                  style={{
-                    padding: '6px 12px',
-                    borderRadius: '6px',
-                    border: 'none',
-                    backgroundColor: '#3b82f6',
-                    color: '#fff',
-                    fontSize: '14px',
-                    fontWeight: '500',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px'
-                  }}
-                >
-                  <X size={14} />
-                  Clear Filter
-                </button>
+
+                <div style={{ flex: '1', minWidth: '200px' }}>
+                  <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', color: '#374151', marginBottom: '0.5rem' }}>
+                    Priority
+                  </label>
+                  <select
+                    value={severityFilter || ''}
+                    onChange={(e) => setSeverityFilter(e.target.value || null)}
+                    className="filter-input"
+                    style={{
+                      width: '100%',
+                      padding: '0.5rem',
+                      borderRadius: '6px',
+                      border: '1px solid #d1d5db',
+                      fontSize: '14px'
+                    }}
+                  >
+                    <option value="">All Priorities</option>
+                    <option value="High">High</option>
+                    <option value="Medium">Medium</option>
+                    <option value="Low">Low</option>
+                  </select>
+                </div>
+
+                {(actionTypeFilter || severityFilter) && (
+                  <div style={{ display: 'flex', alignItems: 'flex-end', paddingBottom: '0.5rem' }}>
+                    <button
+                      onClick={clearFilters}
+                      style={{
+                        padding: '0.5rem 1rem',
+                        borderRadius: '6px',
+                        border: 'none',
+                        backgroundColor: '#ef4444',
+                        color: '#fff',
+                        fontSize: '14px',
+                        fontWeight: '500',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '4px'
+                      }}
+                    >
+                      <X size={14} />
+                      Clear Filters
+                    </button>
+                  </div>
+                )}
               </div>
-            )}
+            </div>
 
             {actionsByDay.length === 0 ? (
               <div className="card" style={{ padding: '3rem', textAlign: 'center' }}>
@@ -712,6 +769,29 @@ export default function Dashboard() {
       {/* Date Filter */}
       <div className="card" style={{ marginBottom: '1.5rem' }}>
         <div className="date-filter-container">
+          {/* Store Filter - Only for Regional Managers with multiple stores */}
+          {user?.role === 'regional_manager' && user?.store_ids?.length > 1 && (
+            <div className="filter-group">
+              <label htmlFor="dashboardStoreFilter">
+                <Activity size={14} style={{ marginRight: '4px', display: 'inline' }} />
+                Store Filter
+              </label>
+              <select
+                id="dashboardStoreFilter"
+                value={selectedStoreId || ''}
+                onChange={(e) => setSelectedStoreId(e.target.value || null)}
+                className="filter-input"
+              >
+                <option value="">All Stores</option>
+                {user.store_ids.map((storeId) => (
+                  <option key={storeId} value={storeId}>
+                    {storeId}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div className="filter-group">
             <label htmlFor="dashboardDateFrom">
               <Calendar size={14} style={{ marginRight: '4px', display: 'inline' }} />
@@ -764,13 +844,16 @@ export default function Dashboard() {
           <TrendingUp size={18} />
           Actions Trends
         </button>
-        <button
-          className={`tab ${activeTab === 'performance' ? 'tab-active' : ''}`}
-          onClick={() => setActiveTab('performance')}
-        >
-          <Activity size={18} />
-          Store Performance
-        </button>
+        {/* Store Performance tab - Regional Managers only */}
+        {user?.role === 'regional_manager' && (
+          <button
+            className={`tab ${activeTab === 'performance' ? 'tab-active' : ''}`}
+            onClick={() => setActiveTab('performance')}
+          >
+            <Activity size={18} />
+            Store Performance
+          </button>
+        )}
       </div>
 
       {/* Content */}

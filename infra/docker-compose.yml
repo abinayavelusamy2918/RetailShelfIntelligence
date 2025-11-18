@@ -1,41 +1,6 @@
 version: '3.8'
 
 services:
-  # PostgreSQL Database
-  postgres:
-    image: postgres:16-alpine
-    container_name: retail-shelf-db
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-retail_shelf}
-      POSTGRES_USER: ${POSTGRES_USER:-retail_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-retail_pass}
-    ports:
-      - "5432:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ../data:/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-retail_user}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    networks:
-      - retail-network
-
-  # Redis Cache
-  redis:
-    image: redis:7-alpine
-    container_name: retail-shelf-redis
-    ports:
-      - "6379:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    networks:
-      - retail-network
-
   # API Service
   svc-api:
     build:
@@ -43,53 +8,16 @@ services:
       dockerfile: Dockerfile
     container_name: retail-shelf-api
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-retail_user}:${POSTGRES_PASSWORD:-retail_pass}@postgres:5432/${POSTGRES_DB:-retail_shelf}
-      REDIS_URL: redis://redis:6379
       CV_SERVICE_URL: http://svc-cv:8001
-      RULES_SERVICE_URL: http://svc-rules:8002
+      SQLITE_PATH: /data/retail_shelf.db
     ports:
       - "8000:8000"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
     volumes:
       - ../svc-api:/app
       - ../data:/data
     networks:
       - retail-network
     restart: unless-stopped
-
-  # Celery Worker for Async Image Processing
-  celery-worker:
-    build:
-      context: ../svc-api
-      dockerfile: Dockerfile
-    container_name: retail-shelf-celery-worker
-    command: celery -A celery_app worker --loglevel=info --concurrency=2
-    environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-retail_user}:${POSTGRES_PASSWORD:-retail_pass}@postgres:5432/${POSTGRES_DB:-retail_shelf}
-      REDIS_URL: redis://redis:6379
-      CV_SERVICE_URL: http://svc-cv:8001
-      RULES_SERVICE_URL: http://svc-rules:8002
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      svc-cv:
-        condition: service_started
-    volumes:
-      - ../svc-api:/app
-      - ../data:/data
-    networks:
-      - retail-network
-    restart: unless-stopped
-    deploy:
-      resources:
-        limits:
-          memory: 1G
 
   # Computer Vision Service
   svc-cv:
@@ -100,6 +28,8 @@ services:
     environment:
       MODEL_PATH: /app/models
       API_SERVICE_URL: http://svc-api:8000
+      SQLITE_PATH: /data/retail_shelf.db
+      OPENAI_API_KEY: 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  # Replace with your actual OpenAI API key (sk-...)
     ports:
       - "8001:8001"
     volumes:
@@ -113,48 +43,6 @@ services:
       resources:
         reservations:
           memory: 2G
-
-  # Rules Engine Service
-  svc-rules:
-    build:
-      context: ../svc-rules
-      dockerfile: Dockerfile
-    container_name: retail-shelf-rules
-    environment:
-      REDIS_URL: redis://redis:6379
-      API_SERVICE_URL: http://svc-api:8000
-    ports:
-      - "8002:8002"
-    depends_on:
-      redis:
-        condition: service_healthy
-    volumes:
-      - ../svc-rules:/app
-    networks:
-      - retail-network
-    restart: unless-stopped
-
-  # Dashboard
-  dashboard:
-    build:
-      context: ../dashboard
-      dockerfile: Dockerfile
-    container_name: retail-shelf-dashboard
-    environment:
-      API_BASE_URL: http://svc-api:8000
-      CV_BASE_URL: http://svc-cv:8001
-      RULES_BASE_URL: http://svc-rules:8002
-    ports:
-      - "8501:8501"
-    depends_on:
-      - svc-api
-      - svc-cv
-      - svc-rules
-    volumes:
-      - ../dashboard:/app
-    networks:
-      - retail-network
-    restart: unless-stopped
 
   # Mobile App (Development)
   app-mobile:
@@ -178,8 +66,6 @@ services:
     tty: true
 
 volumes:
-  postgres_data:
-    driver: local
   cv_models:
     driver: local
 

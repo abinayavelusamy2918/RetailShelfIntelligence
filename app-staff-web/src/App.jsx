@@ -5,7 +5,9 @@ import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import CaptureLogs from './pages/CaptureLogs';
 import ScanDetail from './pages/ScanDetail';
-import { Package, ClipboardList, BarChart3, Menu, X } from 'lucide-react';
+import StoreConfig from './pages/StoreConfig';
+import Admin from './pages/Admin';
+import { Package, ClipboardList, BarChart3, Menu, X, Settings, Users } from 'lucide-react';
 import { useState } from 'react';
 import './App.css';
 
@@ -84,6 +86,30 @@ function Navigation() {
             <ClipboardList size={20} />
             <span>Capture Logs</span>
           </Link>
+
+          {/* Store Configuration - Store Managers and Regional Managers */}
+          {(user?.role === 'store_manager' || user?.role === 'regional_manager') && (
+            <Link
+              to="/store-config"
+              className={`sidebar-link ${isActive('/store-config') ? 'active' : ''}`}
+              onClick={closeSidebar}
+            >
+              <Settings size={20} />
+              <span>Store Configuration</span>
+            </Link>
+          )}
+
+          {/* Admin - Regional Managers only */}
+          {user?.role === 'regional_manager' && (
+            <Link
+              to="/admin"
+              className={`sidebar-link ${isActive('/admin') ? 'active' : ''}`}
+              onClick={closeSidebar}
+            >
+              <Users size={20} />
+              <span>Admin</span>
+            </Link>
+          )}
         </nav>
       </div>
 
@@ -121,6 +147,22 @@ function AppContent() {
             element={
               <ProtectedRoute>
                 <ScanDetail />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/store-config"
+            element={
+              <ProtectedRoute allowedRoles={['store_manager', 'regional_manager']}>
+                <StoreConfig />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin"
+            element={
+              <ProtectedRoute allowedRoles={['regional_manager']}>
+                <Admin />
               </ProtectedRoute>
             }
           />

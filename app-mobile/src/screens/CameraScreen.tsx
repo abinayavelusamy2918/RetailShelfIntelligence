@@ -21,6 +21,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { format } from 'date-fns';
+import { useFocusEffect } from '@react-navigation/native';
 import { useStore } from '../context/StoreContext';
 import ApiService from '../services/api';
 import { addPendingUpload, addToHistory, getPendingUploads, removePendingUpload } from '../services/storage';
@@ -263,166 +264,171 @@ function CameraScreen({ navigation }: CameraScreenProps) {
     }
   };
 
-  // Real-time quality checking via backend
-  useEffect(() => {
-    // Stop quality checking when image is captured (entering preview mode)
-    if (capturedImage) {
-      return;
-    }
+  // Real-time quality checking via backend - ONLY when screen is focused
+  useFocusEffect(
+    React.useCallback(() => {
+      // Stop quality checking when image is captured (entering preview mode)
+      if (capturedImage) {
+        return;
+      }
 
-    let isActive = true;
-    let qualityCheckInterval: NodeJS.Timeout;
+      let isActive = true;
+      let qualityCheckInterval: NodeJS.Timeout;
 
-    const checkQuality = async () => {
-      if (!cameraRef.current || !isActive || capturedImage) return;
+      const checkQuality = async () => {
+        if (!cameraRef.current || !isActive || capturedImage) return;
 
-      try {
-        // Capture preview for analysis
-        const preview = await cameraRef.current.takePictureAsync({
-          quality: 0.05, // Low quality for fast upload
-          skipProcessing: true,
-        });
+        try {
+          // Capture preview for analysis
+          const preview = await cameraRef.current.takePictureAsync({
+            quality: 0.05, // Low quality for fast upload
+            skipProcessing: true,
+          });
 
-        if (!preview || !isActive) return;
+          if (!preview || !isActive) return;
 
-        console.log('Preview captured, sending to API for quality check...');
+          console.log('[QUALITY CHECK] Preview captured, sending to API...');
 
-        // Send directly to backend for quality analysis (skip resize to avoid deprecated API)
-        const result = await ApiService.checkImageQuality(preview.uri);
+          // Send directly to backend for quality analysis (skip resize to avoid deprecated API)
+          const result = await ApiService.checkImageQuality(preview.uri);
 
-        console.log('Preview quality result:', result);
+          console.log('[QUALITY CHECK] Preview quality result:', result);
 
-        if (!isActive) return;
+          if (!isActive) return;
 
-        if (result.success && result.quality) {
-          let brightness, blur, glare, status, message, color, apiThresholds;
+          if (result.success && result.quality) {
+            let brightness, blur, glare, status, message, color, apiThresholds;
 
-          // Check if API returns the new format (with metrics object)
-          if ((result.quality as any).metrics) {
-            // Convert API format to display format
-            const { metrics, ok, issues } = result.quality as any;
-            brightness = metrics.brightness * 100; // Convert 0-1 to 0-100
-            blur = metrics.blur_score || 50;
-            glare = 0; // API doesn't return glare yet
+            // Check if API returns the new format (with metrics object)
+            if ((result.quality as any).metrics) {
+              // Convert API format to display format
+              const { metrics, ok, issues } = result.quality as any;
+              brightness = metrics.brightness * 100; // Convert 0-1 to 0-100
+              blur = metrics.blur_score || 50;
+              glare = 0; // API doesn't return glare yet
 
-            status = 'good';
-            message = ''; // No message for good quality
-            color = '#5C9B6D'; // Muted green
+              status = 'good';
+              message = ''; // No message for good quality
+              color = '#5C9B6D'; // Muted green
 
-            if (!ok) {
-              if (issues.includes('too_dark') || issues.includes('low_brightness')) {
-                status = 'poor';
-                message = 'Too dark — Turn on torch';
-                color = '#D97070'; // Softer coral/red
-              } else if (issues.includes('too_bright')) {
-                status = 'poor';
-                message = 'Too bright — Reduce lighting';
-                color = '#D97070'; // Softer coral/red
-              } else if (issues.includes('too_blurry')) {
-                status = 'poor';
-                message = 'Hold steady — Image is blurry';
-                color = '#D97070'; // Softer coral/red
-              } else if (issues.includes('low_coverage')) {
-                // Low coverage is fair quality - allow capture, don't show warning
-                status = 'fair';
-                message = ''; // No message for fair quality
-                color = '#E6A84E'; // Muted amber
+              if (!ok) {
+                if (issues.includes('too_dark') || issues.includes('low_brightness')) {
+                  status = 'poor';
+                  message = 'Too dark — Turn on torch';
+                  color = '#D97070'; // Softer coral/red
+                } else if (issues.includes('too_bright')) {
+                  status = 'poor';
+                  message = 'Too bright — Reduce lighting';
+                  color = '#D97070'; // Softer coral/red
+                } else if (issues.includes('too_blurry')) {
+                  status = 'poor';
+                  message = 'Hold steady — Image is blurry';
+                  color = '#D97070'; // Softer coral/red
+                } else if (issues.includes('low_coverage')) {
+                  // Low coverage is fair quality - allow capture, don't show warning
+                  status = 'fair';
+                  message = ''; // No message for fair quality
+                  color = '#E6A84E'; // Muted amber
+                } else {
+                  status = 'fair';
+                  message = ''; // No message for fair quality
+                  color = '#E6A84E'; // Muted amber
+                }
+              }
+
+              // Set default thresholds from config.yml values (converted to 0-100 scale)
+              if (!apiThresholds) {
+                apiThresholds = {
+                  brightness_min: 25, // 0.25 * 100
+                  brightness_max: 90, // 0.90 * 100
+                  blur_min: 50, // Reasonable blur threshold
+                  glare_max: 40, // Reasonable glare threshold
+                };
+              }
+            } else {
+              // Old format - use directly
+              ({ brightness, blur, glare, status, message, color, thresholds: apiThresholds } = result.quality as any);
+            }
+
+            setQualityResult({
+              metrics: { brightness, blur, glare, coverage: 85 },
+              status,
+              message,
+              color,
+            });
+
+            // Store thresholds if available
+            if (apiThresholds) {
+              setThresholds(apiThresholds);
+            }
+
+            setDebugInfo({
+              fileSize: 0,
+              brightness: brightness,
+              status: `Backend: ${status} | Blur: ${blur}`,
+            });
+
+            // Track good quality duration for auto-capture
+            if (status === 'good') {
+              setGoodQualityDuration(prev => prev + 500);
+              setPoorQualityDuration(0);
+            } else {
+              setGoodQualityDuration(0);
+              if (status === 'poor') {
+                setPoorQualityDuration(prev => prev + 500);
               } else {
-                status = 'fair';
-                message = ''; // No message for fair quality
-                color = '#E6A84E'; // Muted amber
+                setPoorQualityDuration(0);
               }
             }
-
-            // Set default thresholds from config.yml values (converted to 0-100 scale)
-            if (!apiThresholds) {
-              apiThresholds = {
-                brightness_min: 25, // 0.25 * 100
-                brightness_max: 90, // 0.90 * 100
-                blur_min: 50, // Reasonable blur threshold
-                glare_max: 40, // Reasonable glare threshold
-              };
-            }
           } else {
-            // Old format - use directly
-            ({ brightness, blur, glare, status, message, color, thresholds: apiThresholds } = result.quality as any);
+            console.log('[QUALITY CHECK] Failed, using fallback');
+            // Fallback on error
+            setQualityResult({
+              metrics: { blur: 0, brightness: 0, glare: 0, coverage: 0 },
+              status: 'fair',
+              message: 'Quality check unavailable',
+              color: '#FF9800',
+            });
           }
 
-          setQualityResult({
-            metrics: { brightness, blur, glare, coverage: 85 },
-            status,
-            message,
-            color,
-          });
-
-          // Store thresholds if available
-          if (apiThresholds) {
-            setThresholds(apiThresholds);
+          // Clean up preview image - try-catch to handle any file system errors
+          try {
+            await FileSystem.deleteAsync(preview.uri, { idempotent: true });
+          } catch (cleanupError: any) {
+            // Silently ignore cleanup errors - file might already be deleted or not accessible
+            console.log('[QUALITY CHECK] Preview cleanup skipped:', cleanupError?.message);
           }
+        } catch (error: any) {
+          // Silently handle all quality check errors - these are non-critical background checks
+          // that shouldn't interrupt the user experience with error messages
+          console.log('[QUALITY CHECK] Failed (expected during transitions):', error?.message || 'Unknown error');
 
-          setDebugInfo({
-            fileSize: 0,
-            brightness: brightness,
-            status: `Backend: ${status} | Blur: ${blur}`,
-          });
-
-          // Track good quality duration for auto-capture
-          if (status === 'good') {
-            setGoodQualityDuration(prev => prev + 500);
-            setPoorQualityDuration(0);
-          } else {
-            setGoodQualityDuration(0);
-            if (status === 'poor') {
-              setPoorQualityDuration(prev => prev + 500);
-            } else {
-              setPoorQualityDuration(0);
-            }
+          if (isActive) {
+            setQualityResult({
+              metrics: { blur: 0, brightness: 0, glare: 0, coverage: 0 },
+              status: 'fair',
+              message: 'Checking quality...',
+              color: '#FF9800',
+            });
           }
-        } else {
-          console.log('Quality check failed, using fallback');
-          // Fallback on error
-          setQualityResult({
-            metrics: { blur: 0, brightness: 0, glare: 0, coverage: 0 },
-            status: 'fair',
-            message: 'Quality check unavailable',
-            color: '#FF9800',
-          });
         }
+      };
 
-        // Clean up preview image - try-catch to handle any file system errors
-        try {
-          await FileSystem.deleteAsync(preview.uri, { idempotent: true });
-        } catch (cleanupError: any) {
-          // Silently ignore cleanup errors - file might already be deleted or not accessible
-          console.log('Preview cleanup skipped:', cleanupError?.message);
+      console.log('[CAMERA] Screen focused - starting quality checks');
+
+      // Start quality checking every 500ms for more responsive feedback
+      qualityCheckInterval = setInterval(checkQuality, 500);
+      checkQuality(); // Check immediately
+
+      return () => {
+        console.log('[CAMERA] Screen unfocused - stopping quality checks');
+        isActive = false;
+        if (qualityCheckInterval) {
+          clearInterval(qualityCheckInterval);
         }
-      } catch (error: any) {
-        // Silently handle all quality check errors - these are non-critical background checks
-        // that shouldn't interrupt the user experience with error messages
-        console.log('Quality check failed (expected during transitions):', error?.message || 'Unknown error');
-
-        if (isActive) {
-          setQualityResult({
-            metrics: { blur: 0, brightness: 0, glare: 0, coverage: 0 },
-            status: 'fair',
-            message: 'Checking quality...',
-            color: '#FF9800',
-          });
-        }
-      }
-    };
-
-    // Start quality checking every 500ms for more responsive feedback
-    qualityCheckInterval = setInterval(checkQuality, 500);
-    checkQuality(); // Check immediately
-
-    return () => {
-      isActive = false;
-      if (qualityCheckInterval) {
-        clearInterval(qualityCheckInterval);
-      }
-    };
-  }, [capturedImage]);
+      };
+    }, [capturedImage])
+  );
 
   // Auto-capture when good quality maintained for 0.7s
   useEffect(() => {

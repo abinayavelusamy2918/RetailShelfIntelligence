@@ -38,17 +38,7 @@ docker-compose --version
 
 You can run each service manually without Docker:
 
-#### 1. Start API Service
-
-```bash
-cd svc-api
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
-```
-
-#### 2. Start CV Service (New Terminal)
+#### 1. Start CV Service
 
 ```bash
 cd svc-cv
@@ -58,32 +48,31 @@ pip install -r requirements.txt
 uvicorn main:app --reload --port 8001
 ```
 
-#### 3. Start Rules Service (New Terminal)
+#### 2. Start API Service (New Terminal)
 
 ```bash
-cd svc-rules
+cd svc-api
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
-uvicorn main:app --reload --port 8002
+mkdir -p ../data/uploads
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-#### 4. Start Dashboard (New Terminal)
-
-```bash
-cd dashboard
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-streamlit run app.py
-```
-
-#### 5. Start Mobile App (New Terminal)
+#### 3. Start Mobile App (New Terminal)
 
 ```bash
 cd app-mobile
 npm install
 npm start
+```
+
+#### 4. Start Web Dashboard (New Terminal)
+
+```bash
+cd app-staff-web
+npm install
+npm run dev
 ```
 
 ## For Mobile App Development Only
@@ -117,27 +106,17 @@ npm start
 
 1. **Find your computer's local IP address:**
    ```bash
-   ifconfig | grep "inet " | grep -v 127.0.0.1
+   ifconfig | grep "inet " | grep -v 127.0.0.1 | head -1 | awk '{print $2}'
    ```
    Look for something like `192.168.1.100`
 
 2. **Edit mobile app config:**
    ```bash
    # Edit app-mobile/src/config/api.ts
-   # Change BASE_URL to your local IP
-   ```
-
-3. **Or create a temporary config:**
-   ```bash
-   cd app-mobile
-   cat > src/config/api.local.ts << 'EOF'
+   # Update BASE_URL to your local IP
    export const API_CONFIG = {
      BASE_URL: 'http://192.168.1.100:8000',  // Replace with your IP
-     TIMEOUT: 30000,
-     RETRY_ATTEMPTS: 3,
-     RETRY_DELAY: 1000,
    };
-   EOF
    ```
 
 ## Testing Mobile App Upload
