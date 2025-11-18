@@ -5,6 +5,7 @@ import logging
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timedelta
 import uuid
+from timezone_utils import now_sgt, now_sgt_iso
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +98,7 @@ class RuleEngine:
         # Estimate quantity based on expected facings
         qty_estimate = violation.get('details', {}).get('expected_facings', 1)
 
-        due_by = datetime.utcnow() + timedelta(hours=self.default_due_hours)
+        due_by = now_sgt() + timedelta(hours=self.default_due_hours)
 
         return {
             'action_id': f"ACT-{uuid.uuid4().hex[:8].upper()}",
@@ -145,7 +146,7 @@ class RuleEngine:
                 to_slot = slot_id
                 break
 
-        due_by = datetime.utcnow() + timedelta(hours=self.default_due_hours)
+        due_by = now_sgt() + timedelta(hours=self.default_due_hours)
 
         return {
             'action_id': f"ACT-{uuid.uuid4().hex[:8].upper()}",
@@ -179,7 +180,7 @@ class RuleEngine:
             Action dict
         """
         priority = self.priorities.get('unexpected', 'Medium')
-        due_by = datetime.utcnow() + timedelta(hours=self.default_due_hours)
+        due_by = now_sgt() + timedelta(hours=self.default_due_hours)
 
         return {
             'action_id': f"ACT-{uuid.uuid4().hex[:8].upper()}",
@@ -212,7 +213,7 @@ class RuleEngine:
         priority = 'High' if (is_top_sku and self.high_priority_for_top_sku) else self.priorities.get('facings_short', 'Medium')
 
         shortage = violation.get('details', {}).get('shortage', 1)
-        due_by = datetime.utcnow() + timedelta(hours=self.default_due_hours)
+        due_by = now_sgt() + timedelta(hours=self.default_due_hours)
 
         return {
             'action_id': f"ACT-{uuid.uuid4().hex[:8].upper()}",
@@ -244,7 +245,7 @@ class RuleEngine:
             Action dict
         """
         priority = self.priorities.get('price_mismatch', 'Low')
-        due_by = datetime.utcnow() + timedelta(hours=self.default_due_hours * 2)  # Longer due time for low priority
+        due_by = now_sgt() + timedelta(hours=self.default_due_hours * 2)  # Longer due time for low priority
 
         return {
             'action_id': f"ACT-{uuid.uuid4().hex[:8].upper()}",

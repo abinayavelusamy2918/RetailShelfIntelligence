@@ -104,7 +104,7 @@ RetailShelf Intelligence Platform is a comprehensive retail shelf management sys
 - Product catalog, planograms, users
 - Scan history and violations
 - Action tracking
-- File: svc-meta/metadata.db
+- File: svc-api/metadata.db
 
 **File Storage**
 - `/data/uploads/` directory
@@ -565,7 +565,7 @@ CREATE TABLE actions (
 );
 ```
 
-For complete schema, see inline documentation in [svc-api/models.py](../svc-api/models.py) and SQL migrations in [svc-api/database/migrations/](../svc-api/database/migrations/)
+For complete schema, see inline documentation in [svc-api/models.py](../svc-api/models.py)
 
 ---
 
@@ -598,11 +598,15 @@ For complete schema, see inline documentation in [svc-api/models.py](../svc-api/
 
 ### Roles & Permissions
 
-| Role | Permissions | Store Access |
-|------|-------------|-------------|
-| **store_staff** | Upload images, View scans, Update actions | Only assigned stores |
-| **store_manager** | All staff permissions + Analytics + Manage actions | Only assigned stores |
-| **regional_manager** | All permissions + Cross-store analytics | All stores |
+| Role | Permissions | Store Access | Dashboard Features |
+|------|-------------|-------------|-------------------|
+| **store_staff** | Upload images, View scans, Update actions | Only assigned stores | Overview, Actions, Trends tabs |
+| **store_manager** | All staff permissions + Analytics + Manage actions | Only assigned stores | All tabs including Store Performance |
+| **regional_manager** | All permissions + Cross-store analytics | All stores | All tabs including Store Performance |
+
+**Mobile Dashboard Access:**
+- **store_staff**: Can view Overview, Actions, and Action Trends tabs. Store Performance tab is hidden and API call is not made.
+- **store_manager** & **regional_manager**: Can view all tabs including Store Performance for cross-store comparisons.
 
 ---
 
@@ -634,7 +638,7 @@ For complete schema, see inline documentation in [svc-api/models.py](../svc-api/
 1. Detections from YOLO+VLM:
    [{sku: "K001", bbox: [...], conf: 0.95}, ...]
    ↓
-2. Fetch expected planogram from svc-meta
+2. Fetch expected planogram from database
    ↓
 3. Check missing products:
    Expected: K001 (3), K002 (2)
@@ -688,7 +692,7 @@ svc-cv (port 8001)     # Computer vision service
 **Storage:**
 ```
 /data/uploads/           # Shelf images
-/data/metadata.db        # SQLite database
+svc-api/metadata.db      # SQLite database
 /svc-cv/models/          # ML model cache (YOLO, VLM)
 ```
 
@@ -738,7 +742,7 @@ curl http://localhost:8001/health
    - Good for development/demo
 
 4. **Product Catalog Access:**
-   - Loaded from svc-meta on each request
+   - Loaded from svc-api database on each request
    - Future: Could cache in svc-cv for faster lookups
 
 ### Database Optimization
@@ -833,7 +837,7 @@ A complete **Docker Compose setup** exists in `infra/docker-compose.yml` with:
 
 ---
 
-*Last Updated: 2025-11-17*
-*Updated to reflect consolidated 2-service architecture*
+*Last Updated: 2025-11-18*
+*Updated to reflect consolidated 2-service architecture and removal of svc-meta folder*
 *For CV Architecture details, see [ARCHITECTURE.md](./ARCHITECTURE.md)*
 *For Architecture Diagram, see [architecture-diagram.md](./architecture-diagram.md)*

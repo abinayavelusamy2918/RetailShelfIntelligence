@@ -9,6 +9,7 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException, Query, Depends, Form
 from database import Database, get_db
 from auth import CurrentUser, get_current_user, verify_store_access
+from timezone_utils import now_sgt, now_sgt_iso
 
 router = APIRouter(prefix="/actions", tags=["actions"])
 
@@ -49,7 +50,7 @@ async def get_actions(
             # User has limited store access
             if store_id:
                 # Verify user can access the requested store
-                verify_store_access(current_user, store_id)
+                await verify_store_access(store_id, current_user)
                 where_clauses.append("store_id = ?")
                 params.append(store_id)
             else:
@@ -130,7 +131,7 @@ async def update_action(
             raise HTTPException(status_code=404, detail="Action not found")
 
         # Verify user can access this action's store
-        verify_store_access(current_user, existing['store_id'])
+        await verify_store_access(current_user, existing['store_id'])
 
         update_fields = []
         params = []
@@ -145,7 +146,7 @@ async def update_action(
 
             if status == "DONE":
                 update_fields.append("completed_at = ?")
-                params.append(datetime.now().isoformat())
+                params.append(now_sgt_iso())
 
                 if completed_by:
                     update_fields.append("completed_by = ?")
@@ -207,7 +208,7 @@ async def get_actions_by_day(
             # User has limited store access
             if store_id:
                 # Verify user can access the requested store
-                verify_store_access(current_user, store_id)
+                await verify_store_access(store_id, current_user)
                 where_clauses.append("store_id = ?")
                 params.append(store_id)
             else:
@@ -352,7 +353,7 @@ async def get_actions_by_type(
             # User has limited store access
             if store_id:
                 # Verify user can access the requested store
-                verify_store_access(current_user, store_id)
+                await verify_store_access(store_id, current_user)
                 where_clauses.append("store_id = ?")
                 params.append(store_id)
             else:
@@ -440,7 +441,7 @@ async def get_compliance_metrics(
             # User has limited store access
             if store_id:
                 # Verify user can access the requested store
-                verify_store_access(current_user, store_id)
+                await verify_store_access(store_id, current_user)
                 where_clauses.append("s.store_id = ?")
                 params.append(store_id)
             else:
@@ -572,7 +573,7 @@ async def create_action(
     """
     try:
         # Verify user can create actions for this store
-        verify_store_access(current_user, store_id)
+        await verify_store_access(store_id, current_user)
         insert_query = """
             INSERT INTO actions (
                 action_id, scan_id, store_id, aisle, action_type, priority, status,

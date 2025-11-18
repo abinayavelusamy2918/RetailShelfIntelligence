@@ -91,6 +91,16 @@ db = Database()
 
 def init_db():
     """Initialize database with schema - run all migrations in order"""
+    # Check if database is already initialized
+    try:
+        with db.get_cursor() as cursor:
+            cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='scans'")
+            if cursor.fetchone():
+                print("✅ Database already initialized, skipping migrations")
+                return
+    except Exception as e:
+        print(f"Database not initialized, running migrations: {e}")
+
     migrations_dir = os.path.join(os.path.dirname(__file__), 'migrations')
 
     # Get all .sql migration files and sort them

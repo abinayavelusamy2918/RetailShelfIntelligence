@@ -50,7 +50,7 @@ async def get_scans(
             # User has limited store access
             if store_id:
                 # Verify user can access the requested store
-                verify_store_access(current_user, store_id)
+                await verify_store_access(store_id, current_user)
                 where_clauses.append("store_id = ?")
                 params.append(store_id)
             else:
@@ -156,7 +156,7 @@ async def get_scan_detail(
             raise HTTPException(status_code=404, detail="Scan not found")
 
         # Verify user can access this scan's store
-        verify_store_access(current_user, scan['store_id'])
+        await verify_store_access(current_user, scan['store_id'])
 
         # Parse JSON fields
         # Handle both JSON and Python literal formats for quality_metrics
@@ -264,7 +264,7 @@ async def create_scan(
     """Create a new scan"""
     try:
         # Verify user can create scans for this store
-        verify_store_access(current_user, store_id)
+        await verify_store_access(store_id, current_user)
         query = """
             INSERT INTO scans (
                 scan_id, store_id, aisle, category, timestamp,

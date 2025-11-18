@@ -7,6 +7,14 @@ const AUTH_KEYS = {
   REFRESH_TOKEN: '@refresh_token',
 };
 
+// Callback for handling logout when token expires
+type LogoutCallback = () => void;
+let logoutCallback: LogoutCallback | null = null;
+
+export const setLogoutCallback = (callback: LogoutCallback) => {
+  logoutCallback = callback;
+};
+
 class ApiService {
   private client: AxiosInstance;
   private isRefreshing = false;
@@ -92,15 +100,22 @@ class ApiService {
             originalRequest.headers.Authorization = `Bearer ${access_token}`;
             return this.client(originalRequest);
           } catch (refreshError: any) {
-            // Refresh failed - clear tokens and redirect to login
+            // Refresh failed - clear tokens and trigger logout
+            console.log('[AUTH] Token refresh failed - triggering logout');
             await AsyncStorage.multiRemove([
               AUTH_KEYS.ACCESS_TOKEN,
               AUTH_KEYS.REFRESH_TOKEN,
               '@user_data',
             ]);
 
+            // Trigger logout callback to redirect user to login screen
+            if (logoutCallback) {
+              console.log('[AUTH] Calling logout callback');
+              logoutCallback();
+            }
+
             // Return user-friendly error message
-            const userFriendlyError = new Error('Session expired. Please recapture the shelf image.');
+            const userFriendlyError = new Error('Session expired. Please log in again.');
             return Promise.reject(userFriendlyError);
           } finally {
             this.isRefreshing = false;
@@ -354,10 +369,7 @@ class ApiService {
     priority?: string;
   }): Promise<any> {
     try {
-      const response = await axios.get(
-        `${API_CONFIG.BASE_URL}${API_ENDPOINTS.GET_ACTIONS}`,
-        { params }
-      );
+      const response = await this.client.get(API_ENDPOINTS.GET_ACTIONS, { params });
       return response.data;
     } catch (error) {
       console.error('Failed to get actions:', error);
@@ -374,10 +386,7 @@ class ApiService {
     priority?: string;
   }): Promise<any> {
     try {
-      const response = await axios.get(
-        `${API_CONFIG.BASE_URL}${API_ENDPOINTS.GET_ACTIONS_BY_DAY}`,
-        { params }
-      );
+      const response = await this.client.get(API_ENDPOINTS.GET_ACTIONS_BY_DAY, { params });
       return response.data;
     } catch (error) {
       console.error('Failed to get actions by day:', error);
@@ -392,10 +401,7 @@ class ApiService {
     status?: string;
   }): Promise<any> {
     try {
-      const response = await axios.get(
-        `${API_CONFIG.BASE_URL}${API_ENDPOINTS.GET_ACTIONS_BY_TYPE}`,
-        { params }
-      );
+      const response = await this.client.get(API_ENDPOINTS.GET_ACTIONS_BY_TYPE, { params });
       return response.data;
     } catch (error) {
       console.error('Failed to get actions by type:', error);
@@ -409,10 +415,7 @@ class ApiService {
     to_date?: string;
   }): Promise<any> {
     try {
-      const response = await axios.get(
-        `${API_CONFIG.BASE_URL}/analytics/compliance`,
-        { params }
-      );
+      const response = await this.client.get('/analytics/compliance', { params });
       return response.data;
     } catch (error) {
       console.error('Failed to get compliance:', error);
@@ -426,10 +429,7 @@ class ApiService {
     to_date?: string;
   }): Promise<any> {
     try {
-      const response = await axios.get(
-        `${API_CONFIG.BASE_URL}/analytics/kpis`,
-        { params }
-      );
+      const response = await this.client.get('/analytics/kpis', { params });
       return response.data;
     } catch (error) {
       console.error('Failed to get KPIs:', error);
@@ -443,10 +443,7 @@ class ApiService {
     to_date?: string;
   }): Promise<any> {
     try {
-      const response = await axios.get(
-        `${API_CONFIG.BASE_URL}/analytics/actions-by-type`,
-        { params }
-      );
+      const response = await this.client.get('/analytics/actions-by-type', { params });
       return response.data;
     } catch (error) {
       console.error('Failed to get analytics actions by type:', error);
@@ -460,10 +457,7 @@ class ApiService {
     to_date?: string;
   }): Promise<any> {
     try {
-      const response = await axios.get(
-        `${API_CONFIG.BASE_URL}/analytics/compliance`,
-        { params }
-      );
+      const response = await this.client.get('/analytics/compliance', { params });
       return response.data;
     } catch (error) {
       console.error('Failed to get analytics compliance:', error);
@@ -476,10 +470,7 @@ class ApiService {
     store_id?: string;
   }): Promise<any> {
     try {
-      const response = await axios.get(
-        `${API_CONFIG.BASE_URL}/analytics/trends`,
-        { params }
-      );
+      const response = await this.client.get('/analytics/trends', { params });
       return response.data;
     } catch (error) {
       console.error('Failed to get analytics trends:', error);
@@ -492,10 +483,7 @@ class ApiService {
     to_date?: string;
   }): Promise<any> {
     try {
-      const response = await axios.get(
-        `${API_CONFIG.BASE_URL}/analytics/store-performance`,
-        { params }
-      );
+      const response = await this.client.get('/analytics/store-performance', { params });
       return response.data;
     } catch (error) {
       console.error('Failed to get analytics store performance:', error);
@@ -508,8 +496,8 @@ class ApiService {
     updates: { status?: string; completed_at?: string }
   ): Promise<any> {
     try {
-      const response = await axios.patch(
-        `${API_CONFIG.BASE_URL}${API_ENDPOINTS.UPDATE_ACTION}/${actionId}`,
+      const response = await this.client.patch(
+        `${API_ENDPOINTS.UPDATE_ACTION}/${actionId}`,
         updates
       );
       return response.data;

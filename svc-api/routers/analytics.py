@@ -49,40 +49,40 @@ async def get_analytics_kpis(
             # User has limited store access
             if store_id:
                 # Verify user can access the requested store
-                verify_store_access(current_user, store_id)
-                where_actions.append("store_id = ?")
+                await verify_store_access(store_id, current_user)
+                where_actions.append("s.store_id = ?")
                 params_actions.append(store_id)
                 where_scans.append("s.store_id = ?")
                 params_scans.append(store_id)
             else:
                 # Filter to user's accessible stores
                 if len(accessible_stores) == 1:
-                    where_actions.append("store_id = ?")
+                    where_actions.append("s.store_id = ?")
                     params_actions.append(accessible_stores[0])
                     where_scans.append("s.store_id = ?")
                     params_scans.append(accessible_stores[0])
                 else:
                     placeholders = ','.join('?' * len(accessible_stores))
-                    where_actions.append(f"store_id IN ({placeholders})")
+                    where_actions.append(f"s.store_id IN ({placeholders})")
                     params_actions.extend(accessible_stores)
                     where_scans.append(f"s.store_id IN ({placeholders})")
                     params_scans.extend(accessible_stores)
         else:
             # Regional manager - can access all stores
             if store_id:
-                where_actions.append("store_id = ?")
+                where_actions.append("s.store_id = ?")
                 params_actions.append(store_id)
                 where_scans.append("s.store_id = ?")
                 params_scans.append(store_id)
 
         if from_date:
-            where_actions.append("DATE(created_at) >= ?")
+            where_actions.append("DATE(s.timestamp) >= ?")
             params_actions.append(from_date)
             where_scans.append("DATE(s.timestamp) >= ?")
             params_scans.append(from_date)
 
         if to_date:
-            where_actions.append("DATE(created_at) <= ?")
+            where_actions.append("DATE(s.timestamp) <= ?")
             params_actions.append(to_date)
             where_scans.append("DATE(s.timestamp) <= ?")
             params_scans.append(to_date)
@@ -90,13 +90,14 @@ async def get_analytics_kpis(
         where_actions_str = " AND " + " AND ".join(where_actions) if where_actions else ""
         where_scans_str = " AND " + " AND ".join(where_scans) if where_scans else ""
 
-        # Query actions metrics
+        # Query actions metrics (join with scans to filter by scan timestamp)
         actions_query = f"""
             SELECT
                 COUNT(*) as total_actions,
-                SUM(CASE WHEN status IN ('OPEN', 'IN_PROGRESS') THEN 1 ELSE 0 END) as pending_actions,
-                SUM(CASE WHEN status = 'DONE' THEN 1 ELSE 0 END) as completed_actions
-            FROM actions
+                SUM(CASE WHEN a.status IN ('OPEN', 'IN_PROGRESS') THEN 1 ELSE 0 END) as pending_actions,
+                SUM(CASE WHEN a.status = 'DONE' THEN 1 ELSE 0 END) as completed_actions
+            FROM actions a
+            INNER JOIN scans s ON a.scan_id = s.scan_id
             WHERE 1=1 {where_actions_str}
         """
 
@@ -165,7 +166,7 @@ async def get_analytics_trends(
             # User has limited store access
             if store_id:
                 # Verify user can access the requested store
-                verify_store_access(current_user, store_id)
+                await verify_store_access(store_id, current_user)
                 where_clause = "AND store_id = ?"
                 params.append(store_id)
             else:
@@ -236,7 +237,7 @@ async def get_analytics_actions_by_type(
             # User has limited store access
             if store_id:
                 # Verify user can access the requested store
-                verify_store_access(current_user, store_id)
+                await verify_store_access(store_id, current_user)
                 where_clauses.append("store_id = ?")
                 params.append(store_id)
             else:
@@ -326,7 +327,7 @@ async def get_analytics_compliance(
             # User has limited store access
             if store_id:
                 # Verify user can access the requested store
-                verify_store_access(current_user, store_id)
+                await verify_store_access(store_id, current_user)
                 where_clauses.append("s.store_id = ?")
                 params.append(store_id)
             else:
@@ -378,10 +379,34 @@ async def get_analytics_compliance(
                 {"name": "High Priority", "value": 0}
             ]
 
-        # Calculate percentages
-        low_pct = round((result['low_count'] or 0) / total * 100, 1)
-        medium_pct = round((result['medium_count'] or 0) / total * 100, 1)
-        high_pct = round((result['high_count'] or 0) / total * 100, 1)
+        # Calculate percentages and ensure they sum to exactly 100
+        low_count = result['low_count'] or 0
+        medium_count = result['medium_count'] or 0
+        high_count = result['high_count'] or 0
+
+        # Calculate exact percentages
+        low_pct_exact = (low_count / total * 100)
+        medium_pct_exact = (medium_count / total * 100)
+        high_pct_exact = (high_count / total * 100)
+
+        # Round to integers
+        low_pct = round(low_pct_exact)
+        medium_pct = round(medium_pct_exact)
+        high_pct = round(high_pct_exact)
+
+        # Calculate the difference from 100
+        total_pct = low_pct + medium_pct + high_pct
+        diff = 100 - total_pct
+
+        # Adjust the largest segment to absorb the rounding difference
+        if diff != 0:
+            # Find which segment has the largest count
+            if high_count >= medium_count and high_count >= low_count:
+                high_pct += diff
+            elif medium_count >= low_count:
+                medium_pct += diff
+            else:
+                low_pct += diff
 
         # Return in order: Low (green), Medium (orange), High (red)
         return [

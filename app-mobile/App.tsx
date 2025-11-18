@@ -10,6 +10,7 @@ import SettingsScreen from './src/screens/SettingsScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import DashboardScreen from './src/screens/DashboardScreen';
 import MyActionsScreen from './src/screens/MyActionsScreen';
+import { setLogoutCallback } from './src/services/api';
 
 const Stack = createStackNavigator();
 
@@ -18,10 +19,10 @@ function MenuModal({ visible, onClose }: any) {
   const { user, selectedStore, logout } = useStore();
 
   const menuItems = [
-    { name: 'Dashboard', screen: 'Dashboard', icon: '📊' },
+    { name: 'Dashboard', screen: 'Dashboard', icon: '■' },
     { name: 'My Actions', screen: 'MyActions', icon: '✓' },
-    { name: 'Capture Shelf', screen: 'Camera', icon: '📷' },
-    { name: 'Upload History', screen: 'History', icon: '📝' },
+    { name: 'Capture Shelf', screen: 'Camera', icon: '●' },
+    { name: 'Upload History', screen: 'History', icon: '▲' },
     { name: 'Settings', screen: 'Settings', icon: '⚙' },
   ];
 
@@ -165,9 +166,18 @@ function Navigator({ menuVisible, setMenuVisible }: any) {
 }
 
 function AppContent() {
-  const { isAuthenticated, isLoading } = useStore();
+  const { isAuthenticated, isLoading, logout } = useStore();
   const [showLogin, setShowLogin] = useState(true);
   const [menuVisible, setMenuVisible] = useState(false);
+
+  // Register logout callback with API service
+  useEffect(() => {
+    setLogoutCallback(() => {
+      console.log('[APP] Auto-logout triggered by API service');
+      logout();
+      setShowLogin(true);
+    });
+  }, [logout]);
 
   useEffect(() => {
     if (!isLoading) {

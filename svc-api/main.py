@@ -12,6 +12,7 @@ import httpx
 import tempfile
 import json
 import yaml
+from timezone_utils import now_sgt, now_sgt_iso
 
 # Import models and database
 from models import (
@@ -116,7 +117,7 @@ def health_check():
     return HealthResponse(
         status="healthy",
         service="svc-api",
-        timestamp=datetime.utcnow().isoformat(),
+        timestamp=now_sgt_iso(),
         version="0.1.0"
     )
 
@@ -194,15 +195,19 @@ async def upload_image(
             raise HTTPException(status_code=400, detail="File must be an image")
 
         # Generate scan ID with format: YYYYMMDD_HHmmss_storeId
-        # Use client timestamp (from mobile app) instead of server time
-        # to avoid issues with incorrect server clock
+        # Use client timestamp (from mobile app) converted to SGT
+        # to ensure consistent timezone handling across the app
         try:
+            # Parse ISO timestamp from client and convert to SGT
             client_dt = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+            # Convert to SGT for consistent storage
+            from timezone_utils import to_sgt
+            client_dt_sgt = to_sgt(client_dt)
         except Exception as e:
             print(f"⚠️  Failed to parse timestamp '{timestamp}', using server time: {e}")
-            client_dt = datetime.utcnow()
+            client_dt_sgt = now_sgt()
 
-        scan_id = f"{client_dt.strftime('%Y%m%d')}_{client_dt.strftime('%H%M%S')}_{store_id}"
+        scan_id = f"{client_dt_sgt.strftime('%Y%m%d')}_{client_dt_sgt.strftime('%H%M%S')}_{store_id}"
 
         # Create filename
         file_extension = file.filename.split('.')[-1] if file.filename else 'jpg'
@@ -664,7 +669,7 @@ async def upload_image(
             store_name=store_name,
             aisle=photos,
             category=photos,
-            timestamp=timestamp,
+            timestamp=client_dt_sgt.isoformat(),  # Store as SGT ISO string
             image_url=f"/images/{filename}",
             thumbnail_url=f"/images/{filename}",
             quality_status=quality_status,
@@ -701,7 +706,7 @@ async def upload_image(
                 store_id,
                 photos,
                 photos,
-                timestamp,
+                client_dt_sgt.isoformat(),  # Store scan timestamp as SGT
                 f"/images/{filename}",
                 f"/images/{filename}",
                 quality_status.value,
@@ -767,10 +772,21 @@ async def upload_image(
                     if not slot_id:
                         slot_id = f"slot_{idx+1}"
 
-                    # Determine severity from details
-                    severity = 'medium'
+                    # Determine severity based on violation type (matching action priority logic)
+                    severity = 'medium'  # Default
                     if isinstance(violation.details, dict):
-                        severity = violation.details.get('severity', 'medium')
+                        # First check if severity is explicitly set in details
+                        severity = violation.details.get('severity', None)
+
+                    # If not explicitly set, map violation type to severity
+                    if not severity:
+                        violation_type = violation.type.lower()
+                        if violation_type in ['missing', 'out_of_stock']:
+                            severity = 'high'
+                        elif violation_type in ['misplaced', 'unexpected', 'unexpected_product', 'facings_short']:
+                            severity = 'medium'
+                        else:
+                            severity = 'medium'  # Default for unknown types
 
                     # Get product info
                     product_name = 'Unknown Product'
@@ -830,6 +846,9 @@ async def upload_image(
             # Automatically create actions from recommendations
             from datetime import timedelta
 
+            # Get current SGT time for action creation and due_by
+            action_created_at = now_sgt()
+
             for idx, recommendation in enumerate(recommendations):
                 try:
                     action_id = f"{scan_id}_A{idx+1:03d}"
@@ -844,9 +863,9 @@ async def upload_image(
                     }
                     action_type = action_type_map.get(recommendation.type, recommendation.type)
 
-                    # Calculate due_by based on priority
+                    # Calculate due_by based on priority (using SGT)
                     default_due_hours = pog_config.get('rules', {}).get('default_due_hours', 24)
-                    due_by = datetime.now() + timedelta(hours=default_due_hours)
+                    due_by = action_created_at + timedelta(hours=default_due_hours)
 
                     # Get slot_id from recommendation details if available
                     slot_id = None
@@ -866,8 +885,8 @@ async def upload_image(
                         INSERT INTO actions (
                             action_id, scan_id, store_id, aisle, action_type, priority, status,
                             sku_id, slot_id, description, details, qty_estimate, needed,
-                            from_slot, to_slot, due_by, completed_at, completed_by
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            from_slot, to_slot, created_at, due_by, completed_at, completed_by
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """
                     db.execute_query(action_insert_query, (
                         action_id,
@@ -885,7 +904,8 @@ async def upload_image(
                         needed,
                         from_slot,
                         to_slot,
-                        due_by.isoformat(),
+                        action_created_at.isoformat(),  # Explicit created_at in SGT
+                        due_by.isoformat(),  # due_by in SGT
                         None,  # completed_at
                         None   # completed_by
                     ))
@@ -970,8 +990,8 @@ async def check_quality(file: UploadFile = File(...)):
 
         try:
             # Forward to CV service quality check
-            # Use environment variable or fallback to localhost for local development
-            cv_service_url = os.getenv('CV_SERVICE_URL', 'http://localhost:8001')
+            # Use environment variable or fallback to 127.0.0.1 for local development
+            cv_service_url = os.getenv('CV_SERVICE_URL', 'http://127.0.0.1:8002')
             async with httpx.AsyncClient(timeout=5.0) as client:
                 with open(temp_path, 'rb') as f:
                     files = {'file': ('image.jpg', f, 'image/jpeg')}

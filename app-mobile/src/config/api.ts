@@ -2,7 +2,7 @@ import Constants from 'expo-constants';
 
 // API Configuration
 export const API_CONFIG = {
-  BASE_URL: 'http://192.168.18.131:8000',
+  BASE_URL: 'http://192.168.18.85:8000',
   // METADATA_URL removed - all endpoints now in BASE_URL (svc-meta merged into svc-api)
   TIMEOUT: 180000, // Increased to 180s for VLM debugging with 21 products
   RETRY_ATTEMPTS: 3,

@@ -7,6 +7,7 @@ from typing import Dict, List, Optional, Tuple
 from dataclasses import dataclass
 from datetime import datetime
 import logging
+from timezone_utils import now_sgt, now_sgt_iso
 
 logger = logging.getLogger(__name__)
 
@@ -365,7 +366,7 @@ class InventoryService:
                     SET quantity_on_hand = ?,
                         last_updated = ?
                     WHERE store_id = ? AND sku_id = ?
-                """, (quantity_after, datetime.now().isoformat(), store_id, sku_id))
+                """, (quantity_after, now_sgt_iso(), store_id, sku_id))
 
             # Record transaction
             cursor.execute("""
@@ -382,7 +383,7 @@ class InventoryService:
                 quantity_after,
                 reference_id,
                 f"{source}: {notes}" if notes else source,
-                datetime.now().isoformat()
+                now_sgt_iso()
             ))
 
             conn.commit()

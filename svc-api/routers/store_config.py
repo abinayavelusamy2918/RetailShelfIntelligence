@@ -65,7 +65,7 @@ async def get_store_shelves(
             raise HTTPException(status_code=403, detail="Store Manager or Regional Manager role required")
 
         # Verify store access
-        verify_store_access(current_user, store_id)
+        await verify_store_access(store_id, current_user)
 
         # Build query
         where_clauses = []
@@ -117,7 +117,7 @@ async def create_shelf(
             raise HTTPException(status_code=403, detail="Store Manager or Regional Manager role required")
 
         # Verify store access
-        verify_store_access(current_user, store_id)
+        await verify_store_access(store_id, current_user)
 
         # Insert shelf
         query = """
@@ -166,7 +166,7 @@ async def delete_shelf(
             raise HTTPException(status_code=403, detail="Store Manager or Regional Manager role required")
 
         # Verify store access
-        verify_store_access(current_user, store_id)
+        await verify_store_access(store_id, current_user)
 
         query = "DELETE FROM shelves WHERE shelf_id = ?"
         affected = db.execute_update(query, (shelf_id,))
@@ -205,7 +205,7 @@ async def get_store_planograms(
             raise HTTPException(status_code=403, detail="Store Manager or Regional Manager role required")
 
         # Verify store access
-        verify_store_access(current_user, store_id)
+        await verify_store_access(store_id, current_user)
 
         # Build query
         where_clauses = ["spm.store_id = ?"]
@@ -272,7 +272,7 @@ async def get_store_products(
             raise HTTPException(status_code=403, detail="Store Manager or Regional Manager role required")
 
         # Verify store access
-        verify_store_access(current_user, store_id)
+        await verify_store_access(store_id, current_user)
 
         # Build query
         where_clauses = []
@@ -333,7 +333,7 @@ async def create_product(
             raise HTTPException(status_code=403, detail="Store Manager or Regional Manager role required")
 
         # Verify store access
-        verify_store_access(current_user, store_id)
+        await verify_store_access(store_id, current_user)
 
         # Insert product
         query = """
@@ -382,7 +382,7 @@ async def delete_product(
             raise HTTPException(status_code=403, detail="Store Manager or Regional Manager role required")
 
         # Verify store access
-        verify_store_access(current_user, store_id)
+        await verify_store_access(store_id, current_user)
 
         query = "DELETE FROM products WHERE sku_id = ?"
         affected = db.execute_update(query, (sku_id,))
@@ -422,7 +422,7 @@ async def get_store_pricing(
             raise HTTPException(status_code=403, detail="Store Manager or Regional Manager role required")
 
         # Verify store access
-        verify_store_access(current_user, store_id)
+        await verify_store_access(store_id, current_user)
 
         # Build query
         where_clauses = []
@@ -491,7 +491,7 @@ async def create_pricing(
             raise HTTPException(status_code=403, detail="Store Manager or Regional Manager role required")
 
         # Verify store access
-        verify_store_access(current_user, store_id)
+        await verify_store_access(store_id, current_user)
 
         # Insert pricing
         query = """
@@ -539,7 +539,7 @@ async def delete_pricing(
             raise HTTPException(status_code=403, detail="Store Manager or Regional Manager role required")
 
         # Verify store access
-        verify_store_access(current_user, store_id)
+        await verify_store_access(store_id, current_user)
 
         query = "DELETE FROM pricing WHERE sku_id = ? AND effective_from = ?"
         affected = db.execute_update(query, (sku_id, effective_from))
