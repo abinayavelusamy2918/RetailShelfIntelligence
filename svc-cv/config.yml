@@ -8,7 +8,7 @@ cv:
   # VLM analyzes the entire shelf and identifies all products
   vlm:
     provider: openai  # openai, anthropic, or local
-    model: gpt-4o  # gpt-4o (accurate, better spatial reasoning) or gpt-4o-mini (fast, cheap)
+    model: gpt-5.1-2025-11-13  # GPT-5.1 Instant (latest, best vision + reasoning)
     api_key: ${OPENAI_API_KEY}  # Set via environment variable
     max_tokens: 8192  # Increased for detailed multi-product responses
     temperature: 0.0  # Deterministic for consistency
@@ -51,9 +51,9 @@ ocr:
   gpu: false
   confidence_min: 0.5
 
-# Product catalog (fetch from svc-meta)
+# Product catalog (fetch from svc-api after consolidation)
 product_catalog:
-  meta_service_url: http://localhost:8001
+  meta_service_url: http://localhost:8000
   cache_ttl_seconds: 300  # Cache product catalog for 5 minutes
 
 # Performance

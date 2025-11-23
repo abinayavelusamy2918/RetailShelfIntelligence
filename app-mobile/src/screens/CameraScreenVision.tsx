@@ -83,7 +83,7 @@ function CameraScreenVision({ navigation }: CameraScreenProps) {
               scanId: result.scanId,
               status: 'success',
             });
-            console.log(`✅ Auto-synced: ${upload.id}`);
+            console.log(`[SUCCESS] Auto-synced: ${upload.id}`);
           }
         } catch (error) {
           console.error(`Failed to sync ${upload.id}:`, error);

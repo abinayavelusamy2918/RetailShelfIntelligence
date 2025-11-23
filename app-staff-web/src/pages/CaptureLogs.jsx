@@ -1,27 +1,98 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { format, subDays, addDays } from 'date-fns';
-import { scansAPI } from '../services/api';
+import { scansAPI, storeAPI, categoriesAPI } from '../services/api';
+import { useAuth } from '../context/AuthContext';
+import { Check, AlertTriangle, Camera } from 'lucide-react';
 import './CaptureLogs.css';
 
 export default function CaptureLogs() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [scans, setScans] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   // Filters
-  const [storeId, setStoreId] = useState('SG001');
+  const [storeId, setStoreId] = useState('');
+  const [stores, setStores] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [category, setCategory] = useState('');
   const [dateFrom, setDateFrom] = useState(format(subDays(new Date(), 7), 'yyyy-MM-dd'));
   // Add 1 day to "to" date to include all of today (midnight tomorrow = end of today)
   const [dateTo, setDateTo] = useState(format(addDays(new Date(), 1), 'yyyy-MM-dd'));
 
-  useEffect(() => {
-    fetchScans();
-  }, [storeId, category, dateFrom, dateTo]);
+  // Check if user can view multiple stores
+  const canViewAllStores = user?.role === 'store_manager' || user?.role === 'regional_manager';
 
-  const fetchScans = async () => {
+  // Initialize storeId when user becomes available
+  useEffect(() => {
+    if (user && !storeId) {
+      const initialStoreId = user.store_id || user.store_ids?.[0];
+      if (initialStoreId) {
+        console.log('📍 Setting initial storeId:', initialStoreId);
+        setStoreId(initialStoreId);
+      }
+    }
+  }, [user, storeId]);
+
+  // Load stores if user has access to multiple stores
+  useEffect(() => {
+    const loadStores = async () => {
+      if (canViewAllStores) {
+        try {
+          const data = await storeAPI.getStores();
+          setStores(data.stores || []);
+
+          // Set default store if not already set
+          if (!storeId && data.stores && data.stores.length > 0) {
+            console.log('📍 Setting storeId from stores list:', data.stores[0].id);
+            setStoreId(data.stores[0].id);
+          }
+        } catch (err) {
+          console.error('Failed to load stores:', err);
+          // Use hardcoded stores as fallback
+          const fallbackStores = [
+            { id: 'SG001', name: 'Singapore - Orchard' },
+            { id: 'SG002', name: 'Singapore - Marina' },
+            { id: 'MY001', name: 'Malaysia - KL Central' },
+          ];
+          setStores(fallbackStores);
+
+          // Set first fallback store as default if no storeId
+          if (!storeId) {
+            console.log('📍 Setting storeId from fallback stores:', fallbackStores[0].id);
+            setStoreId(fallbackStores[0].id);
+          }
+        }
+      }
+    };
+
+    loadStores();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canViewAllStores]); // Remove 'user' to prevent infinite loop
+
+  // Load categories when store changes
+  useEffect(() => {
+    const loadCategories = async () => {
+      if (storeId) {
+        try {
+          const data = await categoriesAPI.getStoreCategories(storeId);
+          setCategories(data || []);
+        } catch (err) {
+          console.error('Failed to load categories:', err);
+          // Use fallback categories
+          setCategories(['Snacks', 'Dairy', 'Beverages', 'Frozen']);
+        }
+      }
+    };
+
+    loadCategories();
+  }, [storeId]);
+
+  const fetchScans = useCallback(async () => {
+    console.log('🔍 fetchScans called with:', { storeId, dateFrom, dateTo, category });
+
     try {
       setLoading(true);
       setError(null);
@@ -36,34 +107,111 @@ export default function CaptureLogs() {
         params.category = category;
       }
 
+      console.log('📡 Calling scansAPI.getScans with params:', params);
       const data = await scansAPI.getScans(params);
+      console.log('✅ Received data from API:', data);
+      console.log('📊 Number of scans:', data.scans?.length || 0);
       setScans(data.scans || []);
     } catch (err) {
-      console.error('Error fetching scans:', err);
+      console.error('❌ Error fetching scans:', err);
       setError('Failed to load capture logs. Please try again.');
       // Use mock data for demo
       setScans(generateMockScans());
     } finally {
       setLoading(false);
     }
-  };
+  }, [storeId, dateFrom, dateTo, category]);
 
-  const handleRowClick = (scanId) => {
-    navigate(`/scans/${scanId}`);
-  };
-
-  const getQualityBadge = (quality) => {
-    if (quality?.ok) {
-      return <span className="badge badge-success">✓ Pass</span>;
+  // Fetch scans when filters change
+  useEffect(() => {
+    console.log('⚡ useEffect triggered - storeId:', storeId);
+    if (storeId) {
+      console.log('✅ storeId exists, calling fetchScans');
+      fetchScans();
+    } else {
+      console.log('❌ No storeId, skipping fetchScans');
     }
-    return <span className="badge badge-warning">⚠ Issues</span>;
-  };
+  }, [storeId, fetchScans]);
 
-  const getViolationCount = (summary) => {
-    if (!summary) return 0;
-    return (summary.missing || 0) + (summary.misplaced || 0) +
-           (summary.unexpected || 0) + (summary.facings_short || 0);
-  };
+  const handleRowClick = useCallback((scanId) => {
+    navigate(`/scans/${scanId}`);
+  }, [navigate]);
+
+  const getQualityBadge = useCallback((scan) => {
+    // Check quality_status field from API response
+    if (scan.quality_status === 'GOOD') {
+      return (
+        <span className="badge badge-success">
+          <Check size={14} style={{ marginRight: '4px' }} />
+          Pass
+        </span>
+      );
+    }
+    return (
+      <span className="badge badge-warning">
+        <AlertTriangle size={14} style={{ marginRight: '4px' }} />
+        Issues
+      </span>
+    );
+  }, []);
+
+  const getViolationCount = useCallback((scan) => {
+    // Use total_violations from API response directly
+    if (scan && scan.total_violations !== undefined) {
+      return scan.total_violations;
+    }
+    // Fallback to computing from summary for mock data
+    if (scan && scan.summary) {
+      return (scan.summary.missing || 0) + (scan.summary.misplaced || 0) +
+             (scan.summary.unexpected || 0) + (scan.summary.facings_short || 0);
+    }
+    return 0;
+  }, []);
+
+  const getStatusBadge = useCallback((scan) => {
+    // Determine status based on action completion
+    const totalActions = scan.total_actions || 0;
+    const pendingActions = scan.pending_actions || 0;
+    const completedActions = scan.completed_actions || 0;
+
+    if (totalActions === 0) {
+      // No actions means no issues detected
+      return (
+        <span className="badge badge-success">
+          <Check size={14} style={{ marginRight: '4px' }} />
+          Good
+        </span>
+      );
+    }
+
+    if (pendingActions === 0 && completedActions > 0) {
+      // All actions completed
+      return (
+        <span className="badge badge-success">
+          <Check size={14} style={{ marginRight: '4px' }} />
+          Resolved
+        </span>
+      );
+    }
+
+    if (completedActions > 0 && pendingActions > 0) {
+      // Partially completed
+      return (
+        <span className="badge badge-info">
+          <AlertTriangle size={14} style={{ marginRight: '4px' }} />
+          In Progress ({completedActions}/{totalActions})
+        </span>
+      );
+    }
+
+    // Has pending actions
+    return (
+      <span className="badge badge-warning">
+        <AlertTriangle size={14} style={{ marginRight: '4px' }} />
+        Needs Attention
+      </span>
+    );
+  }, []);
 
   return (
     <div className="container">
@@ -77,20 +225,26 @@ export default function CaptureLogs() {
       {/* Filters */}
       <div className="card filters-card">
         <div className="filters-grid">
-          <div className="filter-group">
-            <label htmlFor="store">Store</label>
-            <select
-              id="store"
-              value={storeId}
-              onChange={(e) => setStoreId(e.target.value)}
-              className="filter-input"
-            >
-              <option value="SG001">Singapore - Orchard</option>
-              <option value="SG002">Singapore - Marina</option>
-              <option value="MY001">Malaysia - KL Central</option>
-            </select>
-          </div>
+          {/* Store filter - only show for managers */}
+          {canViewAllStores && stores.length > 0 && (
+            <div className="filter-group">
+              <label htmlFor="store">Store</label>
+              <select
+                id="store"
+                value={storeId}
+                onChange={(e) => setStoreId(e.target.value)}
+                className="filter-input"
+              >
+                {stores.map((store) => (
+                  <option key={store.id} value={store.id}>
+                    {store.id} - {store.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
+          {/* Category filter - dynamic from database */}
           <div className="filter-group">
             <label htmlFor="category">Category</label>
             <select
@@ -100,13 +254,15 @@ export default function CaptureLogs() {
               className="filter-input"
             >
               <option value="">All Categories</option>
-              <option value="Snacks">Snacks</option>
-              <option value="Dairy">Dairy</option>
-              <option value="Beverages">Beverages</option>
-              <option value="Frozen">Frozen</option>
+              {categories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
             </select>
           </div>
 
+          {/* Date filters */}
           <div className="filter-group">
             <label htmlFor="dateFrom">From</label>
             <input
@@ -143,7 +299,7 @@ export default function CaptureLogs() {
       ) : scans.length === 0 ? (
         <div className="card">
           <div className="empty-state">
-            <div className="empty-state-icon">📷</div>
+            <Camera size={48} className="empty-state-icon" />
             <div className="empty-state-title">No scans found</div>
             <div className="empty-state-description">
               No shelf scans match your filters. Try adjusting the date range or category.
@@ -198,18 +354,14 @@ export default function CaptureLogs() {
                     <td>
                       <span className="category-tag">{scan.category}</span>
                     </td>
-                    <td>{getQualityBadge(scan.quality)}</td>
+                    <td>{getQualityBadge(scan)}</td>
                     <td>
                       <span className="violation-count">
-                        {getViolationCount(scan.summary)}
+                        {getViolationCount(scan)}
                       </span>
                     </td>
                     <td>
-                      {scan.summary && getViolationCount(scan.summary) > 0 ? (
-                        <span className="badge badge-warning">Needs Attention</span>
-                      ) : (
-                        <span className="badge badge-success">Good</span>
-                      )}
+                      {getStatusBadge(scan)}
                     </td>
                   </tr>
                 ))}

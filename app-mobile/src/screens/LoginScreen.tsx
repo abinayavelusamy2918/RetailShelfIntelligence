@@ -10,210 +10,314 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { useStore } from '../context/StoreContext';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useAuth } from '../context/StoreContext';
+import Colors from '../constants/colors';
+import Spacing from '../constants/spacing';
+import Typography from '../constants/typography';
+import { Shadows } from '../constants/theme';
+import ResiLogo from '../components/ResiLogo';
 
 interface LoginScreenProps {
   onLoginSuccess: () => void;
 }
 
-// Store credentials (in production, this would be validated against a backend API)
-const VALID_STORES = {
-  'SG001': { password: 'sg001pass', name: 'Singapore Store 1' },
-  'SG002': { password: 'sg002pass', name: 'Singapore Store 2' },
-  'MY001': { password: 'my001pass', name: 'Malaysia Store 1' },
-  'US001': { password: 'us001pass', name: 'USA Store 1' },
-};
-
 function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
-  const [storeIdInput, setStoreIdInput] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const { setStoreId } = useStore();
+  const { login } = useAuth();
 
   const handleLogin = async () => {
-    if (!storeIdInput.trim() || !password.trim()) {
-      Alert.alert('Error', 'Please enter both Store ID and Password');
+    if (!email.trim() || !password.trim()) {
+      Alert.alert('Error', 'Please enter both Email and Password');
       return;
     }
 
     setIsLoading(true);
 
-    // Simulate API call delay
-    await new Promise(resolve => setTimeout(resolve, 500));
+    try {
+      // Clear any existing invalid tokens and upload queue first
+      await import('@react-native-async-storage/async-storage').then(({ default: AsyncStorage }) =>
+        AsyncStorage.multiRemove(['@access_token', '@refresh_token', '@user_data', '@upload_queue'])
+      );
 
-    const storeCredentials = VALID_STORES[storeIdInput.toUpperCase() as keyof typeof VALID_STORES];
-
-    if (!storeCredentials) {
+      await login(email.trim().toLowerCase(), password);
       setIsLoading(false);
-      Alert.alert('Login Failed', 'Invalid Store ID');
-      return;
-    }
-
-    if (storeCredentials.password !== password) {
+      Alert.alert('Login Successful', 'Welcome!', [
+        { text: 'OK', onPress: onLoginSuccess },
+      ]);
+    } catch (error: any) {
       setIsLoading(false);
-      Alert.alert('Login Failed', 'Invalid Password');
-      return;
+      Alert.alert('Login Failed', error.message || 'Invalid email or password');
     }
-
-    // Login successful
-    await setStoreId(storeIdInput.toUpperCase());
-    setIsLoading(false);
-    Alert.alert('Login Successful', `Welcome to ${storeCredentials.name}`, [
-      { text: 'OK', onPress: onLoginSuccess },
-    ]);
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    <LinearGradient
+      colors={Colors.gradient.banner}
+      style={styles.gradient}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 0 }}
     >
-      <View style={styles.content}>
-        <View style={styles.header}>
-          <Text style={styles.title}>Retail Shelf Intelligence</Text>
-          <Text style={styles.subtitle}>Store Login</Text>
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        <View style={styles.content}>
+          <View style={styles.header}>
+            <View style={styles.logoContainer}>
+              <ResiLogo width={70} height={70} color="#ffffff" />
+            </View>
+            <Text style={styles.title}>ReSI</Text>
+            <Text style={styles.subtitle}>Retail Shelf Intelligence</Text>
+            <Text style={styles.loginLabel}>Staff Login</Text>
+          </View>
+
+          <View style={styles.form}>
+            <View style={styles.inputContainer}>
+              <Text style={styles.label}>Email Address</Text>
+              <TextInput
+                style={styles.input}
+                value={email}
+                onChangeText={setEmail}
+                placeholder="Enter your email"
+                placeholderTextColor={Colors.gray400}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="email-address"
+                editable={!isLoading}
+              />
+            </View>
+
+            <View style={styles.inputContainer}>
+              <Text style={styles.label}>Password</Text>
+              <TextInput
+                style={styles.input}
+                value={password}
+                onChangeText={setPassword}
+                placeholder="Enter your password"
+                placeholderTextColor={Colors.gray400}
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                editable={!isLoading}
+              />
+            </View>
+
+            <TouchableOpacity
+              style={[styles.loginButton, isLoading && styles.loginButtonDisabled]}
+              onPress={handleLogin}
+              disabled={isLoading}
+              activeOpacity={0.8}
+            >
+              <LinearGradient
+                colors={isLoading ? [Colors.gray400, Colors.gray500] : Colors.gradient.primary}
+                style={styles.loginButtonGradient}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+              >
+                {isLoading ? (
+                  <ActivityIndicator color={Colors.textInverse} />
+                ) : (
+                  <Text style={styles.loginButtonText}>Sign In</Text>
+                )}
+              </LinearGradient>
+            </TouchableOpacity>
+
+            <View style={styles.demoCredentials}>
+              <View style={styles.demoHeader}>
+                <View style={styles.demoBadge}>
+                  <Text style={styles.demoBadgeText}>DEMO</Text>
+                </View>
+                <Text style={styles.demoTitle}>Test Credentials</Text>
+              </View>
+              <View style={styles.demoRow}>
+                <Text style={styles.demoLabel}>Store SG001:</Text>
+                <Text style={styles.demoText}>staff.sg001@retail.com</Text>
+              </View>
+              <View style={styles.demoRow}>
+                <Text style={styles.demoLabel}>Store SG002:</Text>
+                <Text style={styles.demoText}>staff.sg002@retail.com</Text>
+              </View>
+              <View style={styles.demoRow}>
+                <Text style={styles.demoLabel}>Store SG003:</Text>
+                <Text style={styles.demoText}>staff.sg003@retail.com</Text>
+              </View>
+              <View style={styles.demoPasswordRow}>
+                <Text style={styles.demoPasswordText}>Password: password123</Text>
+              </View>
+            </View>
+          </View>
         </View>
-
-        <View style={styles.form}>
-          <View style={styles.inputContainer}>
-            <Text style={styles.label}>Store ID</Text>
-            <TextInput
-              style={styles.input}
-              value={storeIdInput}
-              onChangeText={setStoreIdInput}
-              placeholder="Enter Store ID (e.g., SG001)"
-              autoCapitalize="characters"
-              autoCorrect={false}
-              editable={!isLoading}
-            />
-          </View>
-
-          <View style={styles.inputContainer}>
-            <Text style={styles.label}>Password</Text>
-            <TextInput
-              style={styles.input}
-              value={password}
-              onChangeText={setPassword}
-              placeholder="Enter Password"
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!isLoading}
-            />
-          </View>
-
-          <TouchableOpacity
-            style={[styles.loginButton, isLoading && styles.loginButtonDisabled]}
-            onPress={handleLogin}
-            disabled={isLoading}
-          >
-            {isLoading ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <Text style={styles.loginButtonText}>Login</Text>
-            )}
-          </TouchableOpacity>
-
-          <View style={styles.demoCredentials}>
-            <Text style={styles.demoTitle}>Demo Credentials:</Text>
-            <Text style={styles.demoText}>Store ID: SG001 | Password: sg001pass</Text>
-            <Text style={styles.demoText}>Store ID: SG002 | Password: sg002pass</Text>
-            <Text style={styles.demoText}>Store ID: MY001 | Password: my001pass</Text>
-            <Text style={styles.demoText}>Store ID: US001 | Password: us001pass</Text>
-          </View>
-        </View>
-      </View>
-    </KeyboardAvoidingView>
+      </KeyboardAvoidingView>
+    </LinearGradient>
   );
 }
 
 const styles = StyleSheet.create({
+  gradient: {
+    flex: 1,
+  },
   container: {
     flex: 1,
-    backgroundColor: '#f5f5f5',
   },
   content: {
     flex: 1,
     justifyContent: 'center',
-    paddingHorizontal: 30,
+    paddingHorizontal: Spacing.xl,
   },
   header: {
     alignItems: 'center',
-    marginBottom: 50,
+    marginBottom: Spacing.huge,
   },
-  title: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: '#007AFF',
-    marginBottom: 10,
-    textAlign: 'center',
-  },
-  subtitle: {
-    fontSize: 18,
-    color: '#666',
-    fontWeight: '600',
-  },
-  form: {
-    backgroundColor: '#fff',
-    borderRadius: 15,
-    padding: 25,
+  logoContainer: {
+    width: 100,
+    height: 100,
+    marginBottom: Spacing.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    borderRadius: 20,
+    borderWidth: 2,
+    borderColor: 'rgba(255, 255, 255, 0.3)',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
     shadowRadius: 8,
     elevation: 5,
   },
+  title: {
+    fontSize: 56,
+    fontWeight: Typography.fontWeight.extrabold,
+    color: Colors.textInverse,
+    textAlign: 'center',
+    letterSpacing: 2,
+    textShadowColor: 'rgba(0, 0, 0, 0.4)',
+    textShadowOffset: { width: 0, height: 3 },
+    textShadowRadius: 6,
+  },
+  subtitle: {
+    fontSize: Typography.fontSize.base,
+    color: Colors.textInverse,
+    fontWeight: Typography.fontWeight.medium,
+    marginTop: Spacing.xs,
+    opacity: 0.9,
+    textAlign: 'center',
+  },
+  loginLabel: {
+    fontSize: Typography.fontSize.md,
+    color: Colors.textInverse,
+    fontWeight: Typography.fontWeight.semibold,
+    marginTop: Spacing.sm,
+    opacity: 0.85,
+    textAlign: 'center',
+  },
+  form: {
+    backgroundColor: Colors.bgPrimary,
+    borderRadius: Spacing.radiusXl,
+    padding: Spacing.xl,
+    ...Shadows.xl,
+  },
   inputContainer: {
-    marginBottom: 20,
+    marginBottom: Spacing.lg,
   },
   label: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#333',
-    marginBottom: 8,
+    fontSize: Typography.fontSize.sm,
+    fontWeight: Typography.fontWeight.semibold,
+    color: Colors.textPrimary,
+    marginBottom: Spacing.sm,
   },
   input: {
     borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 8,
-    padding: 15,
-    fontSize: 16,
-    backgroundColor: '#f9f9f9',
+    borderColor: Colors.border,
+    borderRadius: Spacing.radiusMd,
+    paddingHorizontal: Spacing.base,
+    paddingVertical: Spacing.md,
+    fontSize: Typography.fontSize.base,
+    backgroundColor: Colors.bgSecondary,
+    color: Colors.textPrimary,
+    height: Spacing.inputHeight,
   },
   loginButton: {
-    backgroundColor: '#007AFF',
-    padding: 16,
-    borderRadius: 8,
-    alignItems: 'center',
-    marginTop: 10,
+    marginTop: Spacing.base,
+    borderRadius: Spacing.radiusMd,
+    overflow: 'hidden',
   },
   loginButtonDisabled: {
-    backgroundColor: '#999',
+    opacity: 0.6,
+  },
+  loginButtonGradient: {
+    paddingVertical: Spacing.base,
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: Spacing.buttonHeight,
   },
   loginButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: 'bold',
+    color: Colors.textInverse,
+    fontSize: Typography.fontSize.md,
+    fontWeight: Typography.fontWeight.bold,
+    letterSpacing: Typography.letterSpacing.wide,
   },
   demoCredentials: {
-    marginTop: 25,
-    padding: 15,
-    backgroundColor: '#f0f8ff',
-    borderRadius: 8,
+    marginTop: Spacing.sectionSpacing,
+    padding: Spacing.base,
+    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+    borderRadius: Spacing.radiusMd,
     borderWidth: 1,
-    borderColor: '#007AFF',
+    borderColor: Colors.primary,
+  },
+  demoHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: Spacing.md,
+  },
+  demoBadge: {
+    backgroundColor: Colors.primary,
+    paddingHorizontal: Spacing.sm,
+    paddingVertical: Spacing.xs,
+    borderRadius: Spacing.radiusSm,
+    marginRight: Spacing.sm,
+  },
+  demoBadgeText: {
+    fontSize: Typography.fontSize.xs,
+    fontWeight: Typography.fontWeight.bold,
+    color: Colors.textInverse,
+    letterSpacing: Typography.letterSpacing.wider,
   },
   demoTitle: {
-    fontSize: 12,
-    fontWeight: 'bold',
-    color: '#007AFF',
-    marginBottom: 8,
+    fontSize: Typography.fontSize.sm,
+    fontWeight: Typography.fontWeight.semibold,
+    color: Colors.primary,
+  },
+  demoRow: {
+    flexDirection: 'row',
+    marginBottom: Spacing.xs,
+  },
+  demoLabel: {
+    fontSize: Typography.fontSize.xs,
+    fontWeight: Typography.fontWeight.semibold,
+    color: Colors.textSecondary,
+    width: 70,
   },
   demoText: {
-    fontSize: 11,
-    color: '#666',
-    marginBottom: 4,
+    fontSize: Typography.fontSize.xs,
+    color: Colors.textSecondary,
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+    flex: 1,
+  },
+  demoPasswordRow: {
+    marginTop: Spacing.sm,
+    paddingTop: Spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: Colors.primary,
+  },
+  demoPasswordText: {
+    fontSize: Typography.fontSize.xs,
+    fontWeight: Typography.fontWeight.medium,
+    color: Colors.textSecondary,
+    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
+    textAlign: 'center',
   },
 });
 

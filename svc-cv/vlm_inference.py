@@ -83,17 +83,34 @@ Your task is to extract every distinct product instance that is clearly visible.
 EXPECTED PRODUCTS IN CATALOG:
 {product_list_str}
 
+⚠️ VISIBILITY REQUIREMENT - READ CAREFULLY:
+INCLUDE ALL products on the shelf, even if partially cut off at image edges!
+🚨 CRITICAL: Products at the FAR RIGHT edge of the image are VERY IMPORTANT - do NOT skip them!
+
+For products at image edges (left, right, top, bottom):
+- If at least 30% of the product is visible → MUST INCLUDE IT (draw bbox around visible portion only)
+- Look ESPECIALLY carefully at the far right edge - there may be a large product there!
+- Example: A blue Weet-Bix box partially visible at x=0.9 → INCLUDE IT even if right edge is cut off
+
+ONLY exclude products that are:
+- Completely obscured by other products
+- Less than 20% visible
+- Just a tiny sliver or corner
+
 INSTRUCTIONS:
 1. Zoom in on visible price tags and packaging text before extracting (handle glare, small fonts, low lighting)
 2. Scan systematically left-to-right, top-to-bottom across ALL shelf rows
-3. CRITICAL DUPLICATE COUNTING: If you see identical products side-by-side or in the same row, COUNT EACH BOX CAREFULLY
+3. 🚨 CRITICAL - CHECK FAR RIGHT EDGE: After counting all products, scan the FAR RIGHT edge of the image one more time!
+   - There is often a LARGE BLUE WEET-BIX BOX at the far right that gets missed
+   - Even if partially cut off at the right edge, INCLUDE IT if you can see at least 30% of the box
+4. CRITICAL DUPLICATE COUNTING: If you see identical products side-by-side or in the same row, COUNT EACH BOX CAREFULLY
    - Example: Two "Crunchy Pecan" boxes next to each other = 2 separate entries with different bboxes
    - Even if products look identical, treat each physical box as a unique detection
    - Pay EXTRA attention to products at shelf edges (especially right side) - don't accidentally skip the last box
    - When you see what looks like duplicates, count slowly: "first box at x=0.2, second box at x=0.35, third box at x=0.5..."
-4. If text is partially visible or unreadable, mark sku_id as "UNKNOWN" but still include the box
-5. Read exact brand + variant text on each package to distinguish between similar products
-6. Sort detections left-to-right, top-to-bottom before returning JSON
+5. If text is partially visible or unreadable on an otherwise visible product, mark sku_id as "UNKNOWN" but still include it
+6. Read exact brand + variant text on each package to distinguish between similar products
+7. Sort detections left-to-right, top-to-bottom before returning JSON
 
 EACH PRODUCT MUST HAVE:
 - `sku_id`: exact SKU from catalog OR "UNKNOWN" if text unreadable
@@ -104,12 +121,36 @@ EACH PRODUCT MUST HAVE:
 - `currency`: "SGD" if price visible, else null
 - `bbox`: normalized [x, y, width, height] (values 0.0-1.0) with PRECISE product boundaries (see bbox rules below)
 - `confidence`: detection confidence 0.0-1.0 (use 0.9+ for clear text, 0.7-0.9 for partial, 0.5-0.7 for unclear)
+- `depth_count`: estimated number of items stacked behind the visible front product (see DEPTH COUNTING section below)
+
+🔍 DEPTH COUNTING (NEW FEATURE):
+For each detected product, estimate how many units are stacked BEHIND the visible front item:
+- `depth_count`: integer (1 = only front row visible, 2 = one row behind front, 3 = two rows behind, etc.)
+- VISUAL CLUES FOR DEPTH:
+  * Look for edges/corners of boxes peeking behind the front product
+  * Check for slightly different angles or shadows suggesting depth
+  * Notice if the product looks "thick" or has visible layers
+  * Observe shelf depth - deeper shelves typically hold 2-3 rows of products
+  * Standard cereal boxes are ~7cm deep, typical shelf depth is ~30cm = can fit 3-4 boxes deep
+- DEFAULT: If no visual evidence of depth, set depth_count = 1
+- CONFIDENCE: Only increase depth_count if you see clear visual evidence
+- EXAMPLE: If you see one box clearly visible with a glimpse of another box edge behind it, depth_count = 2
 
 VARIANT IDENTIFICATION (CRITICAL):
 - "Honey Bunches of Oats" variants: Almond (13220512), Honey Roasted (13220513), Strawberries (13220514)
 - "Great Grains" variants: Banana Nut (13020957), Blueberry (13018680), Crunchy Pecan (13021288), Red Berry/Strawberry (13224255)
-- "Weet-Bix" variants: Original (12620098), Kids (12620717)
+- "Weet-Bix" variants: Breakfast Cereal (12620098), Aussie Kids (12620717)
 Look for text like "Strawberries", "Banana", "Almond", "Pecan" to distinguish variants.
+
+🚨 VERTICALLY STACKED PRODUCTS (CRITICAL):
+When you see the SAME PRODUCT stacked vertically in the SAME COLUMN (same horizontal position, different vertical positions):
+- ONLY COUNT AS ONE DETECTION - do NOT create separate entries for each stacked box
+- This commonly happens with Weet-Bix Aussie Kids (small colorful boxes) which may be stacked 2-3 boxes high
+- Create ONE bounding box that encompasses the ENTIRE vertical stack
+- Example: Two "Weet-Bix Aussie Kids" boxes at x=0.65, one at y=0.27 and one at y=0.41 → Create ONE detection with bbox covering both
+- The bbox should start at the top of the highest box and end at the bottom of the lowest box
+- Set depth_count to reflect the vertical stack (e.g., 2 boxes stacked vertically = depth_count: 2)
+- ONLY applies to IDENTICAL products in SAME COLUMN - different products side-by-side should still be counted separately
 
 BOUNDING BOX REQUIREMENTS (CRITICAL):
 - bbox format: [x, y, width, height] in normalized coordinates (0.0 to 1.0)
@@ -139,7 +180,8 @@ Return **ONLY JSON** following this structure exactly (no explanations or text o
     "visible_price": 6.65,
     "currency": "SGD",
     "bbox": [0.0, 0.0, 0.2, 0.33],
-    "confidence": 0.92
+    "confidence": 0.92,
+    "depth_count": 1
   }}
 ]
 
@@ -148,17 +190,28 @@ CRITICAL REMINDERS:
 ⚠️ Count duplicates - same product appearing twice = 2 separate entries with different bboxes
 ⚠️ DOUBLE-CHECK DUPLICATES: After scanning, verify you counted ALL instances of each product
    - Pay EXTRA attention to products at shelf edges (right side especially)
-   - If you see 2 identical boxes touching, that's 2 entries, not 1
+   - If you see 2 identical boxes touching side-by-side, that's 2 separate entries, not 1
    - Count again if unsure - it's better to over-detect than miss duplicates
-   - Look for "Great Grains Crunchy Pecan" boxes specifically - there are often 2+ on the shelf
+   - "Great Grains Crunchy Pecan" often appears 2x on the shelf - count EACH box separately!
+   - After initial scan, review the image again asking: "Did I miss any duplicate boxes?"
+⚠️ READ PACKAGE TEXT CAREFULLY to distinguish variants:
+   - Weet-Bix: Look for "Kids" (smaller colorful box) vs "Original" (larger blue box with red stripes)
+   - Great Grains: Look for "Banana", "Blueberry", "Pecan", "Red Berry" variant names
+   - Honey Bunches: Look for "Almond", "Honey Roasted", "Strawberries" variant names
+⚠️ ONLY DETECT FULLY VISIBLE PRODUCTS:
+   - DO NOT include products that are partially cut off at the image edges (left, right, top, or bottom)
+   - DO NOT include products where more than 10% of the package is outside the frame
+   - If a product is clipped or cut off by the image boundary, SKIP IT entirely
+   - Only detect products where you can see the complete package within the image
 ⚠️ Handle glare/blur robustly - if you can partially read text, include it with lower confidence
 ⚠️ Include price tags from shelf labels if visible and readable
 ⚠️ Return [] only if absolutely no products are identifiable"""
 
             # Call GPT-4 Vision
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=[
+            # GPT-5+ uses max_completion_tokens, GPT-4 uses max_tokens
+            api_params = {
+                "model": self.model,
+                "messages": [
                     {
                         "role": "user",
                         "content": [
@@ -173,9 +226,16 @@ CRITICAL REMINDERS:
                         ]
                     }
                 ],
-                max_tokens=self.max_tokens,
-                temperature=self.temperature
-            )
+                "temperature": self.temperature
+            }
+
+            # Use max_completion_tokens for GPT-5+, max_tokens for GPT-4
+            if 'gpt-5' in self.model.lower():
+                api_params['max_completion_tokens'] = self.max_tokens
+            else:
+                api_params['max_tokens'] = self.max_tokens
+
+            response = self.client.chat.completions.create(**api_params)
 
             # Parse response
             content = response.choices[0].message.content
@@ -228,6 +288,9 @@ CRITICAL REMINDERS:
                     'brand': item.get('brand', 'UNKNOWN'),
                     'category': item.get('category', 'Unknown'),
                 }
+
+                # Add depth count if available (default to 1 if not provided)
+                detection['depth_count'] = item.get('depth_count', 1)
 
                 # Add price information if available
                 if item.get('visible_price') is not None:
@@ -356,10 +419,10 @@ JSON response:
   "reasoning": "brand + variant text read FROM PACKAGE (not shelf label)"
 }}"""
 
-            # Call GPT-4 Vision
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=[
+            # Call GPT Vision (GPT-4 or GPT-5)
+            api_params = {
+                "model": self.model,
+                "messages": [
                     {
                         "role": "user",
                         "content": [
@@ -374,9 +437,16 @@ JSON response:
                         ]
                     }
                 ],
-                max_tokens=self.max_tokens,
-                temperature=self.temperature
-            )
+                "temperature": self.temperature
+            }
+
+            # Use max_completion_tokens for GPT-5+, max_tokens for GPT-4
+            if 'gpt-5' in self.model.lower():
+                api_params['max_completion_tokens'] = self.max_tokens
+            else:
+                api_params['max_tokens'] = self.max_tokens
+
+            response = self.client.chat.completions.create(**api_params)
 
             # Parse response
             content = response.choices[0].message.content
@@ -501,10 +571,10 @@ Return ONLY valid JSON (no explanations):
   "confidence": 0.9
 }}"""
 
-            # Call GPT-4 Vision
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=[
+            # Call GPT Vision (GPT-4 or GPT-5)
+            api_params = {
+                "model": self.model,
+                "messages": [
                     {
                         "role": "user",
                         "content": [
@@ -519,9 +589,16 @@ Return ONLY valid JSON (no explanations):
                         ]
                     }
                 ],
-                max_tokens=500,
-                temperature=0.0
-            )
+                "temperature": 0.0
+            }
+
+            # Use max_completion_tokens for GPT-5+, max_tokens for GPT-4
+            if 'gpt-5' in self.model.lower():
+                api_params['max_completion_tokens'] = 500
+            else:
+                api_params['max_tokens'] = 500
+
+            response = self.client.chat.completions.create(**api_params)
 
             content = response.choices[0].message.content
 

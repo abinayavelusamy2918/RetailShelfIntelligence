@@ -28,6 +28,7 @@ from models import (
 from inference import InferenceEngine
 from quality import QualityChecker
 from planogram_checker import PlanogramChecker
+from depth_estimator import DepthEstimator
 
 # Configure logging
 logging.basicConfig(
@@ -61,12 +62,13 @@ app.add_middleware(
 inference_engine: InferenceEngine = None
 quality_checker: QualityChecker = None
 planogram_checker: PlanogramChecker = None
+depth_estimator: DepthEstimator = None
 
 
 @app.on_event("startup")
 async def startup_event():
     """Initialize inference engine and quality checker"""
-    global inference_engine, quality_checker, planogram_checker
+    global inference_engine, quality_checker, planogram_checker, depth_estimator
 
     logger.info("🚀 Starting CV Inference Service")
     logger.info(f"Config loaded from: {CONFIG_PATH}")
@@ -86,6 +88,14 @@ async def startup_event():
             logger.info("✅ Planogram checker initialized")
         else:
             logger.warning("⚠️  Planogram checker not initialized (no product catalog)")
+
+        # Initialize depth estimator
+        try:
+            depth_estimator = DepthEstimator(model_size='small', use_gpu=False)
+            logger.info("✅ Depth estimator initialized")
+        except Exception as e:
+            logger.warning(f"⚠️  Depth estimator initialization failed: {e}")
+            logger.warning("   Depth counting will be disabled")
 
         logger.info("🎉 Service ready!")
 
@@ -142,13 +152,37 @@ async def predict(request: PredictRequest):
         
         # Run inference
         detections_raw, price_tags_raw, inference_metrics = inference_engine.predict(image)
-        
+
         # Run quality check
         quality_ok, quality_issues, quality_metrics = quality_checker.check(
-            image, 
+            image,
             detections_raw
         )
-        
+
+        # Run depth estimation if available
+        if depth_estimator is not None:
+            try:
+                # Get product dimensions from catalog
+                product_dimensions = {}
+                if hasattr(inference_engine, 'product_catalog') and inference_engine.product_catalog:
+                    for sku, product in inference_engine.product_catalog.items():
+                        dims = product.get('dimensions', {})
+                        if dims:
+                            product_dimensions[sku] = (
+                                dims.get('width_cm', 8.0),
+                                dims.get('height_cm', 28.0),
+                                dims.get('depth_cm', 7.0)
+                            )
+
+                # Analyze depth for all detections
+                detections_raw = depth_estimator.analyze_shelf_depth(
+                    image, detections_raw, product_dimensions
+                )
+                logger.debug(f"Depth analysis complete for {len(detections_raw)} detections")
+            except Exception as e:
+                logger.warning(f"⚠️  Depth analysis failed: {e}")
+                # Continue without depth analysis
+
         # Build response
         detections = [
             Detection(
@@ -156,7 +190,8 @@ async def predict(request: PredictRequest):
                 conf=d['conf'],
                 bbox=d['bbox'],
                 class_id=d.get('class_id'),
-                class_name=d.get('class_name')
+                class_name=d.get('class_name'),
+                depth_count=d.get('depth_count', 1)
             )
             for d in detections_raw
         ]

@@ -28,6 +28,7 @@ class Detection(BaseModel):
     bbox: List[float] = Field(..., description="Normalized bbox [x,y,w,h]")
     class_id: Optional[int] = Field(None, description="YOLO class ID")
     class_name: Optional[str] = Field(None, description="YOLO class name")
+    depth_count: Optional[int] = Field(1, description="Number of products stacked in depth")
 
 
 class PriceTag(BaseModel):

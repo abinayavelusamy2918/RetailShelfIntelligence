@@ -1,0 +1,95 @@
+/* Badge Component Styles */
+
+.badge {
+  /* Base Styles */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-sans);
+  font-weight: var(--font-medium);
+  text-align: center;
+  white-space: nowrap;
+  border-radius: var(--radius-full);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-wider);
+  line-height: 1;
+}
+
+/* Sizes */
+.badge-sm {
+  padding: var(--spacing-xs) var(--spacing-sm);
+  font-size: var(--text-xs);
+}
+
+.badge-md {
+  padding: var(--spacing-sm) var(--spacing-md);
+  font-size: var(--text-sm);
+}
+
+.badge-lg {
+  padding: var(--spacing-md) var(--spacing-lg);
+  font-size: var(--text-base);
+}
+
+/* Priority Variants */
+.badge-priority-high {
+  background-color: var(--priority-high-bg);
+  color: var(--priority-high-text);
+}
+
+.badge-priority-medium {
+  background-color: var(--priority-medium-bg);
+  color: var(--priority-medium-text);
+}
+
+.badge-priority-low {
+  background-color: var(--priority-low-bg);
+  color: var(--priority-low-text);
+}
+
+/* Status Variants */
+.badge-status-completed {
+  background-color: var(--status-completed-bg);
+  color: var(--status-completed-text);
+}
+
+.badge-status-pending {
+  background-color: var(--status-pending-bg);
+  color: var(--status-pending-text);
+}
+
+/* Semantic Variants */
+.badge-neutral {
+  background-color: var(--gray-200);
+  color: var(--gray-700);
+}
+
+.badge-success {
+  background-color: var(--status-completed-bg);
+  color: var(--status-completed-text);
+}
+
+.badge-warning {
+  background-color: var(--priority-medium-bg);
+  color: var(--priority-medium-text);
+}
+
+.badge-danger {
+  background-color: var(--priority-high-bg);
+  color: var(--priority-high-text);
+}
+
+.badge-primary {
+  background-color: var(--priority-low-bg);
+  color: var(--priority-low-text);
+}
+
+/* Category/Tag Variant (for product categories, etc.) */
+.badge-category {
+  background-color: var(--gray-100);
+  color: var(--gray-600);
+  border: var(--border-width-thin) solid var(--border-medium);
+  text-transform: none;
+  letter-spacing: var(--tracking-normal);
+  font-weight: var(--font-normal);
+}

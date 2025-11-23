@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y \
     libxext6 \
     libxrender-dev \
     libgomp1 \
-    libgl1-mesa-glx \
+    libgl1 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
@@ -20,6 +20,6 @@ COPY . .
 # Create directory for model weights
 RUN mkdir -p /app/models
 
-EXPOSE 8001
+EXPOSE 8002
 
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8001", "--reload"]

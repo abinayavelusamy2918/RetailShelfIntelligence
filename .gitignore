@@ -83,3 +83,5 @@ debug_*.sh
 .cache/
 tmp/
 temp/
+.env
+*.db

@@ -1,325 +1,360 @@
 # RetailShelf Intelligence Platform
 
-AI-powered retail shelf monitoring with computer vision, product detection, and real-time compliance checking.
+AI-powered retail compliance and shelf analytics platform for real-time product detection, planogram compliance, and inventory management.
 
-## Documentation
+## Overview
 
-- [Setup Guide](docs/SETUP.md) - Complete installation and setup instructions
-- [Architecture](docs/ARCHITECTURE.md) - System architecture and design
-- [Mobile App Guide](docs/MOBILE_APP.md) - Mobile app usage and features
-- [Complete Guide](docs/COMPLETE_GUIDE.md) - Comprehensive documentation
+RetailShelf helps retail stores maintain perfect shelf conditions through computer vision, automated compliance checking, and actionable insights. The platform includes:
+
+- **Mobile App** (React Native/Expo) - Staff capture shelf photos/videos for instant analysis
+- **Web Dashboard** (React/Vite) - Store managers and regional teams view analytics and manage actions
+- **Computer Vision Service** (Python/FastAPI) - YOLO-based product detection with depth estimation
+- **API Service** (Python/FastAPI) - Main orchestration, business logic, and data management
 
 ## Architecture
 
 ```
 RetailShelf/
-├── app-mobile/          # React Native mobile app
-├── svc-api/            # Main FastAPI backend service
-├── svc-cv/             # Computer Vision service (YOLO/detection)
-├── svc-rules/          # Business rules & compliance engine
-├── dashboard/          # Streamlit analytics dashboard
+├── app-mobile/          # React Native mobile app for store staff
+├── app-staff-web/       # React web dashboard for managers
+├── svc-api/            # Main FastAPI backend (port 8000)
+├── svc-cv/             # Computer Vision service (port 8002)
 ├── infra/              # Docker Compose & infrastructure
-└── data/               # Shared data directory
+├── data/               # Shared data directory
+├── docs/               # Documentation
+└── scripts/            # Utility scripts and tests
 ```
 
 ## Services
 
-| Service | Port | Description |
-|---------|------|-------------|
-| **svc-api** | 8000 | Main REST API, orchestrates services |
-| **svc-cv** | 8001 | Computer vision & product detection |
-| **svc-rules** | 8002 | Business rules & compliance checking |
-| **dashboard** | 8501 | Streamlit analytics dashboard |
-| **app-mobile** | 19000 | React Native mobile app (dev) |
-| **postgres** | 5432 | PostgreSQL database |
-| **redis** | 6379 | Redis cache |
+| Service | Port | Description | Tech Stack |
+|---------|------|-------------|------------|
+| **svc-api** | 8000 | Main REST API, authentication, business logic | FastAPI, SQLite, JWT |
+| **svc-cv** | 8002 | Computer vision & product detection | YOLO, OpenCV, OpenAI VLM |
+| **app-staff-web** | 3000 (Docker)<br/>5173 (Dev) | Manager web dashboard | React, Vite, Recharts |
+| **app-mobile** | 19000 | React Native mobile app | Expo, React Native |
+
+## Database
+
+**SQLite** - Single-file database (`svc-api/metadata.db`)
+- Users, stores, products
+- Scans, detections, actions
+- Sales data, analytics
+- Planogram compliance records
 
 ## Quick Start
 
 ### Prerequisites
 
-- Docker & Docker Compose
-- Make (optional, for convenience)
+- **Docker & Docker Compose** (recommended)
+- OR manually: Node.js 18+, Python 3.11+, OpenAI API key
 
-### Setup
+### Option 1: Docker (Recommended)
 
-1. **Clone and navigate to the repository**
+1. **Clone and configure environment:**
+   ```bash
+   git clone <repository>
+   cd RetailShelf
+   
+   # Copy environment template and add your OpenAI API key
+   cp .env.example .env
+   # Edit .env and set OPENAI_API_KEY=sk-proj-your-key-here
+   ```
+
+2. **Start all services:**
+   ```bash
+   cd infra
+   docker-compose up -d
+   ```
+
+3. **Access the applications:**
+   - API: http://localhost:8000
+   - CV Service: http://localhost:8002  
+   - Web Dashboard: http://localhost:3000
+   - Mobile App: http://localhost:19000
+
+### Option 2: Local Development
+
+1. **API Service:**
+   ```bash
+   cd svc-api
+   python3 -m venv venv
+   source venv/bin/activate
+   pip install -r requirements.txt
+   python main.py  # Runs on port 8000
+   ```
+
+2. **CV Service:**
+   ```bash
+   cd svc-cv
+   python3 -m venv venv
+   source venv/bin/activate
+   pip install -r requirements.txt
+   
+   # Add OpenAI API key to .env
+   echo "OPENAI_API_KEY=sk-proj-your-key-here" > .env
+   
+   python main.py  # Runs on port 8002
+   ```
+
+3. **Web Dashboard:**
+   ```bash
+   cd app-staff-web
+   npm install
+   npm run dev  # Runs on port 5173
+   ```
+
+4. **Mobile App:**
+   ```bash
+   cd app-mobile
+   npm install
+   npx expo start  # Runs on port 19000
+   ```
+
+## Features
+
+### Core Functionality
+- ✅ **Image/Video Scanning** - Upload shelf photos or videos for analysis
+- ✅ **Product Detection** - YOLO-based detection with OpenAI VLM fallback
+- ✅ **Quality Checking** - Automatic blur, lighting, and coverage detection
+- ✅ **Planogram Compliance** - Compare actual shelf layout to ideal planogram
+- ✅ **Depth Estimation** - Count products by depth (front-to-back stacking)
+- ✅ **Action Management** - Generate and track corrective actions
+- ✅ **Multi-Role Auth** - Staff, Store Manager, Regional Manager, Brand Manager
+
+### Analytics & Insights
+- ✅ **Sales Analytics** - Revenue tracking, transaction analysis
+- ✅ **Shelf Position Analysis** - Performance by shelf location (eye-level vs. top/bottom)
+- ✅ **Compliance Scoring** - Real-time compliance metrics by category/aisle
+- ✅ **Violation Tracking** - Out-of-stock, misplaced, damaged product detection
+- ✅ **AI Chatbot** - Natural language insights about store performance
+- ✅ **Brand Analytics** - Dedicated dashboard for CPG brand managers
+
+## API Endpoints
+
+### Authentication
+- `POST /api/v1/auth/login` - User login (returns JWT)
+- `POST /api/v1/auth/refresh` - Refresh access token
+
+### Scans & Detection
+- `POST /api/v1/scans/upload` - Upload image/video for analysis
+- `GET /api/v1/scans` - List all scans
+- `GET /api/v1/scans/{id}` - Get scan details with detections
+
+### Analytics
+- `GET /api/v1/analytics/dashboard` - Main dashboard KPIs
+- `GET /api/v1/analytics/sales` - Sales and revenue analytics
+- `GET /api/v1/analytics/shelf` - Shelf position performance
+- `GET /api/v1/analytics/brand` - Brand-specific analytics
+
+### Actions
+- `GET /api/v1/actions` - List recommended actions
+- `PATCH /api/v1/actions/{id}` - Mark action as completed
+
+Full API documentation: http://localhost:8000/docs
+
+## Environment Variables
+
+Create `.env` file in project root (see `.env.example`):
 
 ```bash
-cd RetailShelf
+# Required
+OPENAI_API_KEY=sk-proj-your-key-here
+
+# Service URLs (for local development)
+CV_SERVICE_URL=http://localhost:8002
+API_SERVICE_URL=http://localhost:8000
+
+# Database
+SQLITE_PATH=./svc-api/metadata.db
 ```
 
-2. **Copy environment configuration**
+## Default Test Users
 
-```bash
-cp .env.example .env
+```
+Store Staff:
+  Email: staff.sg001@retail.com
+  Password: password123
+  Access: Single store (SG001)
+
+Store Manager:
+  Email: manager@retail.com
+  Password: password123
+  Access: Multiple stores (SG001, SG002)
+
+Regional Manager:
+  Email: regional@retail.com
+  Password: password123
+  Access: All stores in region
+
+Brand Manager:
+  Email: brand.kelloggs@retail.com
+  Password: password123
+  Access: Brand-specific analytics across all stores
 ```
 
-3. **Build and start all services**
+## Development Scripts
+
+Located in `scripts/` directory:
 
 ```bash
-cd infra
-docker-compose up --build
-```
+# Database tools
+scripts/tools/inspect_database.py      # View database schema and data
+scripts/tools/export_database_to_csv.py # Export data to CSV
 
-Or using Make:
+# Testing
+scripts/tests/test_api_live.py         # Test API endpoints
+scripts/tests/test_sales_api.sh        # Test sales analytics
 
-```bash
-cd infra
-make build
-make up
-```
-
-### Access Points
-
-Once all services are running:
-
-- **API Documentation**: http://localhost:8000/docs
-- **Dashboard**: http://localhost:8501
-- **CV Service**: http://localhost:8001/docs
-- **Rules Service**: http://localhost:8002/docs
-- **Mobile App**: http://localhost:19000
-
-### Health Checks
-
-Check service health:
-
-```bash
-# API Service
-curl http://localhost:8000/health
-
-# CV Service
-curl http://localhost:8001/health
-
-# Rules Service
-curl http://localhost:8002/health
-```
-
-Or use Make:
-
-```bash
-cd infra
-make test
-```
-
-## Development
-
-### Running Individual Services
-
-Each service can be run independently:
-
-**API Service:**
-```bash
-cd svc-api
-pip install -r requirements.txt
-uvicorn main:app --reload
-```
-
-**CV Service:**
-```bash
-cd svc-cv
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8001
-```
-
-**Rules Service:**
-```bash
-cd svc-rules
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8002
-```
-
-**Dashboard:**
-```bash
-cd dashboard
-pip install -r requirements.txt
-streamlit run app.py
-```
-
-**Mobile App:**
-```bash
-cd app-mobile
-npm install
-npm start
-```
-
-### Development Mode
-
-Start services with hot reload:
-
-```bash
-cd infra
-docker-compose -f docker-compose.yml -f docker-compose.dev.yml up
-```
-
-Or:
-
-```bash
-cd infra
-make dev
-```
-
-### Production Mode
-
-```bash
-cd infra
-docker-compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-```
-
-Or:
-
-```bash
-cd infra
-make prod
+# Migrations
+scripts/migrations/migrate_inventory_data.py
 ```
 
 ## Project Structure
 
-### API Service (`svc-api`)
-- FastAPI backend
-- REST API endpoints
-- Database integration
-- Service orchestration
-
-### CV Service (`svc-cv`)
-- YOLO-based product detection
-- Image preprocessing
-- Shelf analysis
-- Gap detection
-
-### Rules Service (`svc-rules`)
-- Planogram compliance
-- Business rule validation
-- Alert generation
-- Custom rule configuration
-
-### Dashboard (`dashboard`)
-- Real-time monitoring
-- Analytics visualization
-- Compliance reporting
-- Image upload & analysis
-
-### Mobile App (`app-mobile`)
-- React Native / Expo
-- Camera integration
-- Image capture
-- Results viewing
-
-## API Examples
-
-### Upload Image for Analysis
-
-```bash
-curl -X POST "http://localhost:8001/api/v1/detect" \
-  -H "Content-Type: multipart/form-data" \
-  -F "file=@shelf_image.jpg"
+```
+RetailShelf/
+├── app-mobile/                  # Mobile app (React Native/Expo)
+│   ├── src/
+│   │   ├── screens/            # Login, Camera, Dashboard, etc.
+│   │   ├── services/           # API client, upload queue
+│   │   └── context/            # Auth, Store context
+│   └── assets/                 # Images, icons
+│
+├── app-staff-web/              # Web dashboard (React/Vite)
+│   ├── src/
+│   │   ├── pages/              # Dashboard, CaptureLogs, MyActions, etc.
+│   │   ├── components/         # Charts, KPI cards, chatbot
+│   │   ├── services/           # API client
+│   │   └── context/            # Auth, Theme context
+│   └── public/                 # Static assets
+│
+├── svc-api/                    # Main API service (FastAPI)
+│   ├── routers/                # API route modules
+│   │   ├── auth.py            # Authentication
+│   │   ├── scans.py           # Scan upload & retrieval
+│   │   ├── actions.py         # Action management
+│   │   ├── analytics.py       # Analytics & KPIs
+│   │   ├── sales_analytics.py # Sales & revenue
+│   │   ├── shelf_analytics.py # Shelf position analysis
+│   │   └── brand_analytics.py # Brand manager analytics
+│   ├── services/               # Business logic
+│   ├── database/               # DB schema & migrations
+│   └── metadata.db             # SQLite database
+│
+├── svc-cv/                     # Computer Vision service (FastAPI)
+│   ├── inference.py            # YOLO detection engine
+│   ├── quality.py              # Image quality checker
+│   ├── planogram_checker.py    # Compliance validation
+│   ├── depth_estimator.py      # Depth counting
+│   └── models/                 # YOLO model weights
+│
+├── infra/                      # Infrastructure
+│   ├── docker-compose.yml      # Main compose file
+│   ├── docker-compose.dev.yml  # Development overrides
+│   └── docker-compose.prod.yml # Production overrides
+│
+├── docs/                       # Documentation
+│   ├── archive/                # Historical docs
+│   └── guides/                 # Setup guides
+│
+└── scripts/                    # Utility scripts
+    ├── tools/                  # Database tools, generators
+    ├── tests/                  # Test scripts
+    └── migrations/             # One-time migrations
 ```
 
-### Check Compliance
+## Technology Stack
 
-```bash
-curl -X POST "http://localhost:8002/api/v1/check-compliance" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "shelf_id": "shelf_001",
-    "detections": [],
-    "planogram_id": "plan_001"
-  }'
-```
+### Backend
+- **FastAPI** - Modern Python web framework
+- **SQLite** - Embedded database (single file, no server required)
+- **Pydantic** - Data validation
+- **JWT** - Authentication tokens
+- **bcrypt** - Password hashing
 
-### Get Analytics
+### Computer Vision
+- **YOLOv8** (Ultralytics) - Object detection
+- **OpenCV** - Image processing
+- **OpenAI GPT-4 Vision** - Fallback detection & OCR
+- **EasyOCR** - Price tag reading
+- **MiDaS** - Depth estimation
 
-```bash
-curl "http://localhost:8000/api/v1/analytics"
-```
+### Frontend Web
+- **React 18** - UI library
+- **Vite** - Build tool & dev server
+- **Recharts** - Analytics charts
+- **Lucide React** - Icon library
+- **React Router** - Client-side routing
 
-## Database
+### Frontend Mobile
+- **React Native** - Mobile framework
+- **Expo** - Development platform
+- **Expo Camera** - Camera access
+- **React Navigation** - Mobile navigation
+- **AsyncStorage** - Local storage
 
-PostgreSQL database is automatically created with the following credentials (change in production):
+### DevOps
+- **Docker** - Containerization
+- **Docker Compose** - Multi-container orchestration
+- **Nginx** - Web server (for app-staff-web in production)
 
-- Database: `retail_shelf`
-- User: `retail_user`
-- Password: `retail_pass`
+## Security Notes
 
-Connect to database:
+⚠️ **IMPORTANT SECURITY REQUIREMENTS:**
 
-```bash
-docker exec -it retail-shelf-db psql -U retail_user -d retail_shelf
-```
-
-## Stopping Services
-
-```bash
-cd infra
-docker-compose down
-```
-
-Or:
-
-```bash
-cd infra
-make down
-```
-
-To remove all data:
-
-```bash
-cd infra
-make clean
-```
+1. **Never commit `.env` files** - They contain sensitive API keys
+2. **Rotate OpenAI API key** if previously exposed in git history
+3. **Use HTTPS in production** - Never expose services over HTTP in production
+4. **Change default passwords** - Test user passwords should be changed immediately
+5. **Set up firewall rules** - Restrict access to database ports
 
 ## Troubleshooting
 
-### Services not starting
-
-1. Check if ports are available:
+### Port 8002 already in use
 ```bash
-lsof -i :8000
-lsof -i :8001
-lsof -i :8002
-lsof -i :8501
+# Find and kill process using port 8002
+lsof -ti:8002 | xargs kill -9
 ```
 
-2. Check service logs:
+### Docker build fails
 ```bash
-cd infra
-docker-compose logs -f [service-name]
+# Clean Docker cache and rebuild
+docker-compose down
+docker system prune -a
+docker-compose build --no-cache
+docker-compose up
 ```
 
-### Database connection issues
+### OpenAI API rate limits
+- The CV service uses OpenAI VLM API as fallback for difficult detections
+- Rate limits may cause some scans to fail
+- Consider implementing retry logic or caching
 
-1. Ensure PostgreSQL is healthy:
-```bash
-docker-compose ps postgres
-```
-
-2. Check database logs:
-```bash
-docker-compose logs postgres
-```
-
-## Next Steps
-
-1. **Implement YOLO Model**: Add trained model weights to `svc-cv/models/`
-2. **Database Migrations**: Set up Alembic migrations in `svc-api`
-3. **Authentication**: Add JWT authentication to API endpoints
-4. **Mobile Development**: Complete React Native app implementation
-5. **Testing**: Add unit and integration tests
-6. **CI/CD**: Set up GitHub Actions or similar
+### Database locked errors
+- SQLite doesn't handle concurrent writes well
+- For production with high concurrency, consider PostgreSQL migration
+- Current implementation is optimized for single-store usage
 
 ## Contributing
 
-1. Create feature branch
-2. Make changes
-3. Test locally with `make test`
-4. Submit pull request
+1. Create feature branch from `dev`
+2. Make changes with clear commit messages
+3. Test locally (both API and CV services)
+4. Submit PR to `dev` branch
+5. Ensure all tests pass
 
 ## License
 
-MIT License - See LICENSE file for details
+Proprietary - Internal use only
 
 ## Support
 
-For issues and questions:
-- Create GitHub issue
-- Contact: dev@example.com
+For questions or issues:
+- Check `/docs` directory for detailed guides
+- Review API docs at http://localhost:8000/docs
+- Contact development team
+
+---
+
+🤖 This README was generated and updated by Claude Code

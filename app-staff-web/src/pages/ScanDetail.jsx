@@ -1,7 +1,8 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { format } from 'date-fns';
 import { scansAPI } from '../services/api';
+import { Check, AlertTriangle, Lightbulb, Camera, Ruler } from 'lucide-react';
 import './ScanDetail.css';
 
 export default function ScanDetail() {
@@ -14,26 +15,19 @@ export default function ScanDetail() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [imageLoaded, setImageLoaded] = useState(false);
+  const [expandedViolations, setExpandedViolations] = useState({});
 
-  useEffect(() => {
-    fetchScanDetail();
-  }, [scanId]);
-
-  useEffect(() => {
-    if (scan && imageLoaded) {
-      drawBoundingBoxes();
-    }
-  }, [scan, imageLoaded]);
-
-  const fetchScanDetail = async () => {
+  const fetchScanDetail = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
 
       const data = await scansAPI.getScanDetail(scanId);
       console.log('✅ Scan data loaded:', data);
-      console.log('Violations:', data.violations?.length || 0);
-      console.log('Recommendations:', data.recommendations?.length || 0);
+      console.log('📦 Detections:', data.detections?.length || 0, data.detections);
+      console.log('⚠️  Violations:', data.violations?.length || 0, data.violations);
+      console.log('💡 Recommendations:', data.recommendations?.length || 0, data.recommendations);
+      console.log('📊 Full scan object keys:', Object.keys(data));
       setScan(data);
     } catch (err) {
       console.error('❌ Error fetching scan detail:', err);
@@ -43,9 +37,13 @@ export default function ScanDetail() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [scanId]);
 
-  const drawBoundingBoxes = () => {
+  useEffect(() => {
+    fetchScanDetail();
+  }, [fetchScanDetail]);
+
+  const drawBoundingBoxes = useCallback(() => {
     const canvas = canvasRef.current;
     const image = imageRef.current;
 
@@ -91,9 +89,15 @@ export default function ScanDetail() {
       ctx.fillStyle = 'white';
       ctx.fillText(labelText, x * canvas.width + 6, y * canvas.height - 6);
     });
-  };
+  }, [scan]);
 
-  const getQualityGuidance = (quality) => {
+  useEffect(() => {
+    if (scan && imageLoaded) {
+      drawBoundingBoxes();
+    }
+  }, [scan, imageLoaded, drawBoundingBoxes]);
+
+  const getQualityGuidance = useCallback((quality) => {
     if (quality?.ok) return null;
 
     const guidance = [];
@@ -101,7 +105,7 @@ export default function ScanDetail() {
 
     if (issues.includes('brightness') || issues.includes('dark')) {
       guidance.push({
-        icon: '💡',
+        icon: <Lightbulb size={20} />,
         title: 'Lighting is too dim',
         message: 'Use natural light or turn on overhead lights for better visibility.',
       });
@@ -109,7 +113,7 @@ export default function ScanDetail() {
 
     if (issues.includes('blur') || issues.includes('blurry')) {
       guidance.push({
-        icon: '📷',
+        icon: <Camera size={20} />,
         title: 'Image is blurry',
         message: 'Hold the device steady and ensure it\'s in focus before scanning.',
       });
@@ -117,7 +121,7 @@ export default function ScanDetail() {
 
     if (issues.includes('coverage') || issues.includes('partial')) {
       guidance.push({
-        icon: '📏',
+        icon: <Ruler size={20} />,
         title: 'Shelf not fully visible',
         message: 'Stand 1.5–2m back and center the shelf in the frame.',
       });
@@ -125,30 +129,32 @@ export default function ScanDetail() {
 
     if (guidance.length === 0) {
       guidance.push({
-        icon: '⚠️',
+        icon: <AlertTriangle size={20} />,
         title: 'Quality issues detected',
         message: 'Retake the scan with better lighting and coverage.',
       });
     }
 
     return guidance;
-  };
+  }, []);
 
-  const getViolationsByType = () => {
+  const getViolationsByType = useCallback(() => {
     if (!scan?.violations) return {};
 
     const grouped = {};
     scan.violations.forEach((v) => {
-      if (!grouped[v.type]) {
-        grouped[v.type] = [];
+      // Support both 'type' (mock data) and 'violation_type' (API data)
+      const type = v.type || v.violation_type;
+      if (!grouped[type]) {
+        grouped[type] = [];
       }
-      grouped[v.type].push(v);
+      grouped[type].push(v);
     });
 
     return grouped;
-  };
+  }, [scan]);
 
-  const getViolationIcon = (type) => {
+  const getViolationIcon = useCallback((type) => {
     const icons = {
       missing: '•',
       missing_product: '•',
@@ -162,9 +168,9 @@ export default function ScanDetail() {
       duplicate: '•',
     };
     return icons[type] || '•';
-  };
+  }, []);
 
-  const getViolationTitle = (type) => {
+  const getViolationTitle = useCallback((type) => {
     const titles = {
       missing: 'Missing Products',
       missing_product: 'Missing Products',
@@ -178,16 +184,16 @@ export default function ScanDetail() {
       duplicate: 'Duplicates',
     };
     return titles[type] || type;
-  };
+  }, []);
 
-  const getSeverityBadge = (severity) => {
+  const getSeverityBadge = useCallback((severity) => {
     const badges = {
       high: 'badge-danger',
       medium: 'badge-warning',
       low: 'badge-info',
     };
     return badges[severity] || 'badge-secondary';
-  };
+  }, []);
 
   if (loading) {
     return (
@@ -204,7 +210,7 @@ export default function ScanDetail() {
       <div className="container">
         <div className="card">
           <div className="error-message">{error || 'Scan not found'}</div>
-          <button onClick={() => navigate('/')} className="btn btn-primary">
+          <button onClick={() => navigate('/capture-logs')} className="btn btn-primary">
             ← Back to Capture Logs
           </button>
         </div>
@@ -236,7 +242,7 @@ export default function ScanDetail() {
     <div className="container scan-detail-container">
       {/* Header */}
       <div className="scan-detail-header">
-        <button onClick={() => navigate('/')} className="btn btn-secondary">
+        <button onClick={() => navigate('/capture-logs')} className="btn btn-secondary">
           ← Back
         </button>
         <div>
@@ -284,7 +290,7 @@ export default function ScanDetail() {
           {scan.detections && scan.detections.length > 0 && (
             <div className="card">
               <h3 className="sidebar-title">Detected Products ({scan.detections.length})</h3>
-              <div style={{fontSize: '13px', color: '#6b7280', marginBottom: '12px'}}>
+              <div style={{fontSize: '13px', color: 'rgba(255, 255, 255, 0.7)', marginBottom: '12px'}}>
                 Products identified by VLM in this scan:
               </div>
               <div className="detections-list" style={{display: 'grid', gap: '8px'}}>
@@ -294,13 +300,13 @@ export default function ScanDetail() {
                     className="detection-item"
                     style={{
                       padding: '10px 12px',
-                      backgroundColor: '#f9fafb',
+                      background: 'rgba(255, 255, 255, 0.05)',
                       borderRadius: '6px',
                       borderLeft: `3px solid ${det.conf > 0.8 ? '#10b981' : det.conf > 0.6 ? '#f59e0b' : '#ef4444'}`
                     }}
                   >
                     <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'start', marginBottom: '4px'}}>
-                      <div style={{fontSize: '13px', fontWeight: '600', color: '#111827', flex: 1}}>
+                      <div style={{fontSize: '13px', fontWeight: '600', color: 'white', flex: 1}}>
                         {det.label || 'Unknown Product'}
                       </div>
                       <span
@@ -315,11 +321,11 @@ export default function ScanDetail() {
                         {(det.conf * 100).toFixed(0)}%
                       </span>
                     </div>
-                    <div style={{fontSize: '12px', color: '#6b7280'}}>
-                      SKU: <code style={{fontSize: '11px', padding: '2px 4px', backgroundColor: '#e5e7eb', borderRadius: '3px'}}>{det.sku}</code>
+                    <div style={{fontSize: '12px', color: 'rgba(255, 255, 255, 0.7)'}}>
+                      SKU: <code style={{fontSize: '11px', padding: '2px 4px', backgroundColor: 'rgba(255, 255, 255, 0.15)', color: 'rgba(255, 255, 255, 0.95)', borderRadius: '3px'}}>{det.sku}</code>
                     </div>
                     {det.bbox && (
-                      <div style={{fontSize: '11px', color: '#9ca3af', marginTop: '4px'}}>
+                      <div style={{fontSize: '11px', color: 'rgba(255, 255, 255, 0.6)', marginTop: '4px'}}>
                         Position: [{det.bbox.map(v => v.toFixed(2)).join(', ')}]
                       </div>
                     )}
@@ -332,7 +338,10 @@ export default function ScanDetail() {
           {/* Quality Guidance */}
           {qualityGuidance && (
             <div className="card quality-guidance">
-              <h3 className="guidance-title">⚠️ Quality Issues Detected</h3>
+              <h3 className="guidance-title">
+                <AlertTriangle size={20} style={{ marginRight: '8px', verticalAlign: 'middle' }} />
+                Quality Issues Detected
+              </h3>
               <div className="guidance-list">
                 {qualityGuidance.map((item, i) => (
                   <div key={i} className="guidance-item">
@@ -355,9 +364,15 @@ export default function ScanDetail() {
             <h3 className="sidebar-title">Quality Status</h3>
             <div className="quality-status">
               {(scan.quality_status === 'GOOD' || scan.quality?.ok) ? (
-                <span className="badge badge-success">✓ Pass</span>
+                <span className="badge badge-success">
+                  <Check size={14} style={{ marginRight: '4px' }} />
+                  Pass
+                </span>
               ) : (
-                <span className="badge badge-warning">⚠ Issues</span>
+                <span className="badge badge-warning">
+                  <AlertTriangle size={14} style={{ marginRight: '4px' }} />
+                  Issues
+                </span>
               )}
             </div>
             {(scan.quality_metrics || scan.quality?.metrics) && (
@@ -377,12 +392,16 @@ export default function ScanDetail() {
             <h3 className="sidebar-title">Violations ({scan.violations?.length || 0})</h3>
             {Object.keys(violationsByType).length > 0 ? (
               <div className="violations-list">
-                {Object.entries(violationsByType).map(([type, violations]) => (
+                {Object.entries(violationsByType).map(([type, violations]) => {
+                  const isExpanded = expandedViolations[type] || false;
+                  const displayedViolations = isExpanded ? violations : violations.slice(0, 3);
+
+                  return (
                   <div key={type} className="violation-group">
                     <div className="violation-group-header">
                       {getViolationIcon(type)} {getViolationTitle(type)} ({violations.length})
                     </div>
-                    {violations.slice(0, 3).map((v, i) => {
+                    {displayedViolations.map((v, i) => {
                       // Support both top-level fields and nested details object
                       const details = v.details || {};
                       const severity = v.severity || details.severity;
@@ -502,16 +521,22 @@ export default function ScanDetail() {
                       );
                     })}
                     {violations.length > 3 && (
-                      <div className="violation-more">
-                        +{violations.length - 3} more
+                      <div
+                        className="violation-more"
+                        onClick={() => setExpandedViolations(prev => ({ ...prev, [type]: !isExpanded }))}
+                        style={{ cursor: 'pointer', userSelect: 'none' }}
+                      >
+                        {isExpanded ? '- Show less' : `+${violations.length - 3} more`}
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
-              <div style={{padding: '16px', textAlign: 'center', color: '#6b7280'}}>
-                ✓ No violations found - Shelf is compliant with planogram
+              <div style={{padding: '16px', textAlign: 'center', color: 'rgba(255, 255, 255, 0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px'}}>
+                <Check size={16} />
+                No violations found - Shelf is compliant with planogram
               </div>
             )}
           </div>
@@ -521,46 +546,42 @@ export default function ScanDetail() {
             <h3 className="sidebar-title">Recommendations ({scan.recommendations?.length || 0})</h3>
             {scan.recommendations && scan.recommendations.length > 0 ? (
               <div className="recommendations-list">
-                {scan.recommendations.slice(0, 5).map((rec, i) => (
+                {scan.recommendations.map((rec, i) => (
                   <div key={i} className="recommendation-item" style={{
                     padding: '12px',
                     marginBottom: '8px',
-                    backgroundColor: '#f9fafb',
+                    background: 'rgba(255, 255, 255, 0.05)',
                     borderRadius: '6px',
-                    borderLeft: '3px solid #3b82f6'
+                    borderLeft: '3px solid var(--primary)'
                   }}>
                     <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'start', marginBottom: '6px'}}>
                       <span className={`badge ${rec.priority === 'high' ? 'badge-danger' : rec.priority === 'medium' ? 'badge-warning' : 'badge-info'}`}>
                         {rec.priority?.toUpperCase() || 'MEDIUM'}
                       </span>
-                      <span style={{fontSize: '12px', color: '#6b7280', textTransform: 'uppercase', fontWeight: '600'}}>
+                      <span style={{fontSize: '12px', color: 'rgba(255, 255, 255, 0.7)', textTransform: 'uppercase', fontWeight: '600'}}>
                         {rec.type}
                       </span>
                     </div>
                     {rec.product_name && (
-                      <div style={{fontSize: '13px', fontWeight: '600', marginBottom: '4px', color: '#111827'}}>
+                      <div style={{fontSize: '13px', fontWeight: '600', marginBottom: '4px', color: 'white'}}>
                         {rec.product_name}
                       </div>
                     )}
                     {rec.sku_id && (
-                      <div style={{fontSize: '12px', marginBottom: '6px', color: '#6b7280'}}>
-                        SKU: <code style={{fontSize: '11px'}}>{rec.sku_id}</code>
+                      <div style={{fontSize: '12px', marginBottom: '6px', color: 'rgba(255, 255, 255, 0.7)'}}>
+                        SKU: <code style={{fontSize: '11px', backgroundColor: 'rgba(255, 255, 255, 0.15)', color: 'rgba(255, 255, 255, 0.95)', padding: '2px 4px', borderRadius: '3px'}}>{rec.sku_id}</code>
                       </div>
                     )}
-                    <div style={{fontSize: '13px', color: '#374151', lineHeight: '1.4'}}>
+                    <div style={{fontSize: '13px', color: 'rgba(255, 255, 255, 0.85)', lineHeight: '1.4'}}>
                       {typeof rec.action === 'string' ? rec.action : JSON.stringify(rec.action)}
                     </div>
                   </div>
                 ))}
-                {scan.recommendations.length > 5 && (
-                  <div style={{textAlign: 'center', padding: '8px', color: '#6b7280', fontSize: '13px'}}>
-                    +{scan.recommendations.length - 5} more recommendations
-                  </div>
-                )}
               </div>
             ) : (
-              <div style={{padding: '16px', textAlign: 'center', color: '#6b7280'}}>
-                ✓ No recommendations - All products are correctly placed
+              <div style={{padding: '16px', textAlign: 'center', color: 'rgba(255, 255, 255, 0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px'}}>
+                <Check size={16} />
+                No recommendations - All products are correctly placed
               </div>
             )}
           </div>
@@ -634,16 +655,51 @@ function generateMockScanDetail(scanId) {
       },
     },
     detections: [
-      { sku: 'SKU_SN_001', conf: 0.92, bbox: [0.1, 0.2, 0.15, 0.25] },
-      { sku: 'SKU_SN_002', conf: 0.85, bbox: [0.3, 0.2, 0.15, 0.25] },
-      { sku: 'SKU_SN_003', conf: 0.78, bbox: [0.5, 0.2, 0.15, 0.25] },
+      { sku: 'SKU_SN_001', label: 'Lays Classic Chips', conf: 0.92, bbox: [0.1, 0.2, 0.15, 0.25] },
+      { sku: 'SKU_SN_002', label: 'Doritos Nacho Cheese', conf: 0.85, bbox: [0.3, 0.2, 0.15, 0.25] },
+      { sku: 'SKU_SN_003', label: 'Cheetos Puffs', conf: 0.78, bbox: [0.5, 0.2, 0.15, 0.25] },
+      { sku: 'SKU_SN_005', label: 'Pringles Original', conf: 0.88, bbox: [0.7, 0.2, 0.15, 0.25] },
     ],
     violations: [
       {
-        type: 'missing',
-        slot_id: 'row1-col4',
-        expected_sku: 'SKU_SN_004',
-        found_sku: null,
+        type: 'missing_product',
+        severity: 'high',
+        sku_id: 'SKU_SN_004',
+        product_name: 'Ruffles Sour Cream',
+        brand: 'Lays',
+        message: 'Product is missing from expected slot',
+      },
+      {
+        type: 'insufficient_quantity',
+        severity: 'medium',
+        sku_id: 'SKU_SN_001',
+        product_name: 'Lays Classic Chips',
+        expected_quantity: 8,
+        detected_quantity: 5,
+        shortage: 3,
+      },
+    ],
+    recommendations: [
+      {
+        type: 'RESTOCK',
+        priority: 'high',
+        sku_id: 'SKU_SN_004',
+        product_name: 'Ruffles Sour Cream',
+        action: 'Restock 6 units to fill missing slot',
+      },
+      {
+        type: 'RESTOCK',
+        priority: 'medium',
+        sku_id: 'SKU_SN_001',
+        product_name: 'Lays Classic Chips',
+        action: 'Add 3 more units to meet planogram requirement',
+      },
+      {
+        type: 'REPOSITION',
+        priority: 'low',
+        sku_id: 'SKU_SN_005',
+        product_name: 'Pringles Original',
+        action: 'Move to shelf position B2 for better visibility',
       },
     ],
     actions: [
@@ -653,12 +709,18 @@ function generateMockScanDetail(scanId) {
         priority: 'High',
         sku: 'SKU_SN_004',
       },
+      {
+        action_id: 'ACT-002',
+        type: 'RESTOCK',
+        priority: 'Medium',
+        sku: 'SKU_SN_001',
+      },
     ],
     summary: {
       missing: 1,
       misplaced: 0,
       unexpected: 0,
-      facings_short: 0,
+      facings_short: 1,
     },
   };
 }
