@@ -1152,6 +1152,347 @@ async def upload_image(
         raise HTTPException(status_code=500, detail=f"Upload failed: {str(e)}")
 
 
+@app.post("/api/v1/videos/upload", response_model=ImageUploadResponse)
+async def upload_video(
+    file: UploadFile = File(...),
+    photos: str = Form(...),  # Category name like "Cereals"
+    timestamp: str = Form(...),
+    shelf_id: str = Form(None),  # Optional shelf ID
+    current_user: CurrentUser = Depends(get_current_user)
+):
+    """
+    Upload shelf video with metadata - extracts best frame and processes like image.
+
+    Expected form data:
+    - file: Video file (MP4, MOV, etc.)
+    - photos: Category name (e.g., 'Cereals')
+    - timestamp: ISO format timestamp
+    - shelf_id: Shelf identifier (e.g., 'SHELF_SN_A1') - optional
+
+    Pipeline:
+    1. Save video temporarily
+    2. Extract frames using OpenCV
+    3. Score frames (sharpness, lighting, coverage)
+    4. Select best frame
+    5. Save best frame as image
+    6. Process image through normal detection pipeline
+    7. Return same response as image upload
+
+    Store is determined from authenticated user's token.
+    Processes video immediately and returns complete results.
+
+    Requires authentication.
+    """
+    from services.video_processor import process_video_to_image
+
+    print(f"🎥 VIDEO UPLOAD REQUEST RECEIVED:")
+    print(f"  - File: {file.filename if file else 'NONE'}, Type: {file.content_type if file else 'NONE'}")
+    print(f"  - Photos (category): {photos}")
+    print(f"  - Shelf ID: {shelf_id}")
+    print(f"  - Timestamp: {timestamp}")
+    print(f"  - User: {current_user.email}, Store IDs: {current_user.store_ids}")
+
+    video_temp_path = None
+
+    try:
+        # Get store from authenticated user
+        if current_user.role == "regional_manager":
+            store_id = "SG001"
+        elif current_user.store_ids:
+            store_id = current_user.store_ids[0]
+        else:
+            raise HTTPException(status_code=400, detail="User has no assigned stores")
+
+        # Validate file type (video)
+        if not file.content_type or not file.content_type.startswith('video/'):
+            raise HTTPException(status_code=400, detail="File must be a video")
+
+        # Generate scan ID
+        try:
+            client_dt = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+            from timezone_utils import to_sgt
+            client_dt_sgt = to_sgt(client_dt)
+        except Exception as e:
+            print(f"⚠️  Failed to parse timestamp '{timestamp}', using server time: {e}")
+            client_dt_sgt = now_sgt()
+
+        scan_id = f"{client_dt_sgt.strftime('%Y%m%d')}_{client_dt_sgt.strftime('%H%M%S')}_{store_id}"
+
+        # Save video temporarily
+        video_extension = file.filename.split('.')[-1] if file.filename else 'mp4'
+        video_temp_filename = f"{scan_id}_video.{video_extension}"
+        video_temp_path = UPLOAD_DIR / video_temp_filename
+
+        with open(video_temp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+
+        print(f"✅ Video saved temporarily: {video_temp_filename}")
+
+        # Create output image path
+        image_filename = f"{scan_id}_{photos}.jpg"
+        image_path = UPLOAD_DIR / image_filename
+
+        # Process video → extract best frame → save as image
+        print(f"🎬 Processing video to extract best frame...")
+        video_result = process_video_to_image(
+            video_path=video_temp_path,
+            output_image_path=image_path,
+            max_frames=30
+        )
+
+        if not video_result or not video_result.get('success'):
+            raise HTTPException(status_code=400, detail="Failed to extract frame from video")
+
+        print(f"✅ Best frame extracted and saved: {image_filename}")
+        print(f"   Frame quality score: {video_result['quality_metrics']['composite_score']:.3f}")
+        print(f"   Frame index: {video_result['best_frame_index']} @ {video_result['best_frame_timestamp']:.2f}s")
+
+        # Delete temporary video file
+        try:
+            video_temp_path.unlink()
+            print(f"🗑️  Temporary video deleted")
+        except Exception as cleanup_err:
+            print(f"⚠️  Failed to delete temp video: {cleanup_err}")
+
+        # Now process the extracted image through normal pipeline
+        # (Same logic as image upload from here on)
+
+        print(f"📸 Starting synchronous image processing for scan {scan_id}")
+
+        detections = []
+        quality_status = QualityStatus(video_result['quality_status'])
+
+        # Use quality metrics from video processing
+        video_metrics = video_result['quality_metrics']
+        quality_metrics = QualityMetrics(
+            lighting=min(1.0, video_metrics['brightness'] / 255.0),
+            blur=max(0.0, 1.0 - video_metrics['sharpness'] / 1000.0),
+            coverage=video_metrics['histogram_coverage']
+        )
+        quality_hints = video_result.get('quality_hints', [])
+
+        # Step 1: CV Detection
+        print(f"🔍 Step 1: CV Detection")
+        try:
+            cv_service_url = os.getenv('CV_SERVICE_URL', 'http://localhost:8002')
+            async with httpx.AsyncClient(timeout=180.0) as client:
+                cv_payload = {
+                    "scan_id": scan_id,
+                    "store_id": store_id,
+                    "category": "Cereals",
+                    "image_url": str(image_path)
+                }
+                cv_response = await client.post(f'{cv_service_url}/predict', json=cv_payload)
+                cv_response.raise_for_status()
+                cv_data = cv_response.json()
+
+                # Extract detections
+                for det in cv_data.get('detections', []):
+                    detections.append(Detection(
+                        sku=det.get('sku', 'UNKNOWN'),
+                        bbox=det.get('bbox', [0, 0, 0, 0]),
+                        conf=det.get('conf', 0.0),
+                        label=det.get('class_name', det.get('sku', 'UNKNOWN'))
+                    ))
+
+                print(f"✅ CV detection complete: {len(detections)} products detected")
+        except Exception as e:
+            print(f"⚠️  CV service error: {str(e)}")
+
+        # Step 2: POG Validation (reusing same logic as image upload)
+        print(f"📋 Step 2: POG Validation")
+        violations = []
+        final_violations = []
+        slots = []
+
+        try:
+            if pog_matcher is None:
+                print("⚠️  POG matcher not initialized, skipping validation")
+            else:
+                db = get_db()
+                planogram_query = """
+                    SELECT p.planogram_id, p.slots
+                    FROM store_planogram_map spm
+                    JOIN planograms p ON spm.planogram_id = p.planogram_id
+                    WHERE spm.store_id = ? AND spm.category = ?
+                    AND (spm.effective_to IS NULL OR spm.effective_to >= DATE('now'))
+                """
+                planogram_result = db.execute_query(planogram_query, (store_id, "Cereals"))
+
+                if planogram_result:
+                    planogram_id = planogram_result[0]['planogram_id']
+                    slots_json = planogram_result[0]['slots']
+                    slots = json.loads(slots_json) if isinstance(slots_json, str) else slots_json
+
+                    # Convert position formats (same as image upload)
+                    for slot in slots:
+                        if 'bbox' not in slot:
+                            if 'position' in slot and slot['position'] is not None:
+                                pos = slot['position']
+                                slot['bbox'] = [pos['x'], pos['y'], pos['w'], pos['h']]
+                            elif 'x_range' in slot and 'y_range' in slot:
+                                x_min, x_max = slot['x_range']
+                                y_min, y_max = slot['y_range']
+                                slot['bbox'] = [x_min, y_min, x_max - x_min, y_max - y_min]
+                        if 'expected_sku' in slot:
+                            slot['sku'] = slot['expected_sku']
+
+                    # Match detections to planogram
+                    detections_dict = [
+                        {'sku': det.sku, 'conf': det.conf, 'bbox': det.bbox}
+                        for det in detections
+                    ]
+
+                    matching_result = pog_matcher.match_detections_to_planogram(
+                        detections_dict,
+                        slots,
+                        store_id=store_id,
+                        category="Cereals"
+                    )
+
+                    if matching_result:
+                        final_violations = matching_result.get('violations', [])
+                        print(f"✅ POG validation complete: {len(final_violations)} violations found")
+
+        except Exception as e:
+            print(f"⚠️  POG validation error: {str(e)}")
+
+        # Save to database (same as image upload)
+        try:
+            db = get_db()
+
+            hints_list = quality_hints if quality_hints else []
+
+            scan_insert_query = """
+                INSERT INTO scans (
+                    scan_id, store_id, aisle, category, timestamp,
+                    image_url, thumbnail_url, quality_status, quality_metrics,
+                    quality_hints, total_detections, total_violations, processing_status, shelf_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+            db.execute_query(scan_insert_query, (
+                scan_id,
+                store_id,
+                photos,
+                photos,
+                client_dt_sgt.isoformat(),
+                f"/images/{image_filename}",
+                f"/images/{image_filename}",
+                quality_status.value,
+                json.dumps(quality_metrics.dict()),
+                json.dumps(hints_list),
+                len(detections),
+                len(final_violations),
+                'COMPLETED',
+                shelf_id
+            ))
+            print(f"✅ Scan saved to database")
+
+            # Save detections (same logic as image upload)
+            for idx, detection in enumerate(detections):
+                try:
+                    detection_id = f"{scan_id}_D{idx+1:03d}"
+                    bbox = detection.bbox if detection.bbox else [None, None, None, None]
+
+                    if bbox and bbox[0] is not None and bbox[2] is not None:
+                        x1, y1, w, h = bbox
+                        bbox_db = [x1, y1, x1 + w, y1 + h]
+                    else:
+                        bbox_db = [None, None, None, None]
+
+                    slot_id = None
+                    if bbox and bbox[0] is not None and slots:
+                        slot_id = calculate_slot_id_spatial(bbox, slots)
+                    if not slot_id:
+                        slot_id = f"slot_{idx+1}"
+
+                    detection_insert_query = """
+                        INSERT INTO detections (
+                            detection_id, scan_id, sku_id, label, confidence,
+                            bbox_x1, bbox_y1, bbox_x2, bbox_y2, slot_id, depth_count
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """
+                    depth_count = getattr(detection, 'depth_count', 1)
+
+                    db.execute_query(detection_insert_query, (
+                        detection_id,
+                        scan_id,
+                        detection.sku or 'UNKNOWN',
+                        detection.label or detection.sku,
+                        detection.conf,
+                        bbox_db[0], bbox_db[1], bbox_db[2], bbox_db[3],
+                        slot_id,
+                        depth_count
+                    ))
+                except Exception as det_err:
+                    print(f"⚠️  Failed to save detection {idx+1}: {str(det_err)}")
+
+            print(f"✅ Saved {len(detections)} detections to database")
+
+            # Save violations (simplified for brevity - same as image upload)
+            for idx, violation in enumerate(final_violations):
+                try:
+                    violation_id = f"{scan_id}_V{idx+1:03d}"
+                    slot_id = getattr(violation, 'slot_id', f"slot_{idx+1}")
+
+                    violation_insert_query = """
+                        INSERT INTO violations (
+                            violation_id, scan_id, violation_type, sku_id, slot_id,
+                            severity, product_name, brand, details
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """
+                    db.execute_query(violation_insert_query, (
+                        violation_id,
+                        scan_id,
+                        getattr(violation, 'type', 'UNKNOWN'),
+                        getattr(violation, 'sku', 'UNKNOWN'),
+                        slot_id,
+                        getattr(violation, 'severity', 'medium'),
+                        getattr(violation, 'product_name', 'Unknown Product'),
+                        getattr(violation, 'brand', 'Unknown Brand'),
+                        json.dumps(getattr(violation, 'details', {}))
+                    ))
+                except Exception as vio_err:
+                    print(f"⚠️  Failed to save violation {idx+1}: {str(vio_err)}")
+
+            print(f"✅ Saved {len(final_violations)} violations to database")
+
+        except Exception as db_err:
+            print(f"⚠️  Database save error: {str(db_err)}")
+            # Continue even if DB save fails
+
+        # Return same response format as image upload
+        return ImageUploadResponse(
+            success=True,
+            message="Video processed successfully - best frame extracted and analyzed",
+            scan_id=scan_id,
+            store_id=store_id,
+            photos=photos,
+            timestamp=client_dt_sgt.isoformat(),
+            file_path=f"/images/{image_filename}",
+            detections_count=len(detections),
+            violations_count=len(final_violations),
+            recommendations_count=0,
+            detections=[{'sku': d.sku, 'conf': d.conf, 'label': d.label} for d in detections],
+            violations=[],
+            recommendations=[],
+            total_detections=len(detections),
+            total_violations=len(final_violations)
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Video upload error: {str(e)}")
+        # Clean up temp video if it exists
+        if video_temp_path and video_temp_path.exists():
+            try:
+                video_temp_path.unlink()
+            except:
+                pass
+        raise HTTPException(status_code=500, detail=f"Video upload failed: {str(e)}")
+
+
 @app.post("/api/v1/images/check-quality")
 async def check_quality(file: UploadFile = File(...)):
     """

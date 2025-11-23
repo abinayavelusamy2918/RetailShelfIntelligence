@@ -242,6 +242,92 @@ class ApiService {
     }
   }
 
+  async uploadVideo(
+    uri: string,
+    photos: string,
+    timestamp: string,
+    shelf_id?: string
+  ): Promise<{ success: boolean; scanId?: string; message?: string }> {
+    try {
+      // Create form data
+      const formData = new FormData();
+
+      // Prepare video file for upload
+      const file = {
+        uri: uri,
+        type: 'video/mp4',
+        name: `shelf_video_${Date.now()}.mp4`,
+      } as any;
+
+      formData.append('file', file);
+      formData.append('photos', photos);  // Category name
+      formData.append('timestamp', timestamp);
+      if (shelf_id) {
+        formData.append('shelf_id', shelf_id);
+      }
+
+      console.log('[VIDEO UPLOAD] Uploading to:', API_CONFIG.BASE_URL + '/api/v1/videos/upload');
+      console.log('[VIDEO UPLOAD] FormData params:', { photos, timestamp, shelf_id });
+      console.log('[VIDEO UPLOAD] Video URI:', uri.substring(0, 50) + '...');
+
+      // Get token manually
+      const token = await AsyncStorage.getItem(AUTH_KEYS.ACCESS_TOKEN);
+      console.log('[VIDEO UPLOAD] Token available:', !!token);
+
+      const response = await this.client.post(
+        '/api/v1/videos/upload',
+        formData,
+        {
+          headers: {
+            Authorization: token ? `Bearer ${token}` : '',
+          },
+          transformRequest: (data, headers) => {
+            return data;
+          },
+          timeout: 180000, // 3 minutes for video processing
+        }
+      );
+
+      console.log('[SUCCESS] Video upload response:', response.status);
+      console.log('[SUCCESS] Video processed:', JSON.stringify(response.data, null, 2));
+
+      return {
+        success: true,
+        scanId: response.data.scan_id || response.data.scanId || response.data.id,
+        scan_id: response.data.scan_id || response.data.scanId || response.data.id,
+        message: response.data.message || 'Video processed successfully',
+      };
+    } catch (error: any) {
+      console.error('[ERROR] Video upload failed:', {
+        message: error.message,
+        status: error.response?.status,
+        responseData: error.response?.data,
+      });
+
+      let errorMessage = 'Video upload failed';
+
+      if (error.response?.status === 401) {
+        errorMessage = error.response?.data?.detail || 'Unauthorized - Login expired';
+      } else if (error.response?.status === 422) {
+        const detail = error.response?.data?.detail;
+        if (Array.isArray(detail)) {
+          errorMessage = `Validation error: ${detail.map((e: any) => `${e.loc?.join('.')} - ${e.msg}`).join(', ')}`;
+        } else {
+          errorMessage = typeof detail === 'string' ? detail : JSON.stringify(detail);
+        }
+      } else if (error.response?.data?.detail) {
+        errorMessage = error.response.data.detail;
+      } else if (error.message) {
+        errorMessage = error.message;
+      }
+
+      return {
+        success: false,
+        message: errorMessage,
+      };
+    }
+  }
+
   async getAnalytics(): Promise<any> {
     try {
       const response = await this.client.get(API_ENDPOINTS.GET_ANALYTICS);
