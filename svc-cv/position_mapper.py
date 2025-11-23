@@ -73,23 +73,17 @@ class PositionMapper:
         if det_center_y < 0.5:
             row_id = "ROW1"
             num_cols = len(cols_per_row.get("ROW1", [])) if "ROW1" in cols_per_row else 5
-            x_buffer = 0.0  # No buffer for ROW1
         else:
             row_id = "ROW2"
             num_cols = len(cols_per_row.get("ROW2", [])) if "ROW2" in cols_per_row else 6
-            # Subtract buffer for ROW2 to shift detections slightly left
-            # This helps products at the left edge of a column to map correctly
-            x_buffer = -0.05  # Negative buffer to shift left (increased from -0.02)
 
         # Determine which column based on normalized x position
         # Divide the row into equal columns
         col_width = 1.0 / num_cols
 
-        # Apply buffer for ROW2 column calculation
-        adjusted_x = det_center_x + x_buffer if row_id == "ROW2" else det_center_x
-        adjusted_x = max(0.0, adjusted_x)  # Ensure non-negative
-
-        col_num = int(adjusted_x / col_width) + 1  # +1 because columns start at 1
+        # REMOVED X-BUFFER: Use detection center directly for more accurate column assignment
+        # The x-buffer was causing products at ROW2_COL4 to be incorrectly mapped to ROW2_COL3
+        col_num = int(det_center_x / col_width) + 1  # +1 because columns start at 1
         col_num = max(1, min(col_num, num_cols))  # Clamp to valid range
 
         slot_id = f"{row_id}_COL{col_num}"

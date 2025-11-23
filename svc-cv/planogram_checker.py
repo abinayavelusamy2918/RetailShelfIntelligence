@@ -325,11 +325,13 @@ class PlanogramChecker:
                     expected_depth_by_sku[sku_id] = expected_depth
 
         # Count detected quantities per SKU with gap-aware depth counting
-        # NEW LOGIC:
-        # - If gap exists at position → use depth_count (partial shortage)
-        # - If no gap (fully stocked) → assume at expected depth (4 units)
+        # IMPROVED LOGIC:
+        # - Count number of detected boxes (facings) for each SKU
+        # - For each facing: if gap exists → use depth_count, else assume expected_depth
+        # - Total quantity = sum across all facings
         detected_counts = Counter()
         detection_counts_per_sku = Counter()  # Track number of detections per SKU
+        sku_gap_states = {}  # Track if SKU has any gaps
 
         for d in detections:
             sku = d.get('sku')
@@ -339,6 +341,10 @@ class PlanogramChecker:
 
                 # Check if there's a visual gap at this detection's position
                 has_gap = self._has_gap_at_position(bbox, gaps)
+
+                # Track if this SKU has any gaps anywhere
+                if has_gap:
+                    sku_gap_states[sku] = True
 
                 if has_gap:
                     # Gap exists - use depth_count from detection (partial shortage)
@@ -367,46 +373,58 @@ class PlanogramChecker:
                 continue
 
             elif detected_qty < expected_qty:
-                # Insufficient quantity - MEDIUM priority
+                # IMPROVED LOGIC: Only flag as insufficient if there's an actual gap detected
+                # If no gap is detected anywhere for this SKU, don't create false restock recommendations
+                has_any_gap = sku_gap_states.get(sku, False)
+
                 shortage = expected_qty - detected_qty
-                logger.warning(f"⚠️  INSUFFICIENT QUANTITY: SKU {sku} ({product_name}) - Expected {expected_qty}, Found {detected_qty} (short by {shortage})")
 
-                violations.append({
-                    'type': 'insufficient_quantity',
-                    'severity': 'medium',
-                    'sku_id': sku,
-                    'product_name': product_name,
-                    'brand': product_info.get('brand', 'Unknown'),
-                    'expected_quantity': expected_qty,
-                    'detected_quantity': detected_qty,
-                    'shortage': shortage,
-                    'message': f"Product {product_name} has insufficient quantity - Expected {expected_qty}, found {detected_qty} (restock {shortage} more)"
-                })
+                # Only create violation/recommendation if:
+                # 1. There's a visual gap detected for this SKU, OR
+                # 2. The shortage is significant (>= 50% of expected quantity)
+                if has_any_gap or (shortage / expected_qty >= 0.5):
+                    logger.warning(f"⚠️  INSUFFICIENT QUANTITY: SKU {sku} ({product_name}) - Expected {expected_qty}, Found {detected_qty} (short by {shortage}), Gap detected: {has_any_gap}")
 
-                dims = product_info.get('dimensions', {})
-                width_cm = dims.get('width_cm', 0)
-                height_cm = dims.get('height_cm', 0)
-                depth_cm = dims.get('depth_cm', 0)
-
-                recommendations.append({
-                    'type': 'restock',
-                    'priority': 'medium',
-                    'sku_id': sku,
-                    'product_name': product_name,
-                    'action': f"Restock {product_name} ({shortage} more units needed to reach {expected_qty})",
-                    'details': {
-                        'needed': shortage,
-                        'detected': detected_qty,
-                        'expected': expected_qty,
+                    violations.append({
+                        'type': 'insufficient_quantity',
+                        'severity': 'medium',
+                        'sku_id': sku,
+                        'product_name': product_name,
+                        'brand': product_info.get('brand', 'Unknown'),
+                        'expected_quantity': expected_qty,
+                        'detected_quantity': detected_qty,
                         'shortage': shortage,
-                        'product_dimensions': {
-                            'width_cm': width_cm,
-                            'height_cm': height_cm,
-                            'depth_cm': depth_cm
-                        },
-                        'estimated_space_needed_cm': width_cm * shortage if width_cm > 0 else 0
-                    }
-                })
+                        'message': f"Product {product_name} has insufficient quantity - Expected {expected_qty}, found {detected_qty} (restock {shortage} more)"
+                    })
+
+                    dims = product_info.get('dimensions', {})
+                    width_cm = dims.get('width_cm', 0)
+                    height_cm = dims.get('height_cm', 0)
+                    depth_cm = dims.get('depth_cm', 0)
+
+                    recommendations.append({
+                        'type': 'restock',
+                        'priority': 'medium',
+                        'sku_id': sku,
+                        'product_name': product_name,
+                        'action': f"Restock {product_name} ({shortage} more units needed to reach {expected_qty})",
+                        'details': {
+                            'needed': shortage,
+                            'detected': detected_qty,
+                            'expected': expected_qty,
+                            'shortage': shortage,
+                            'product_dimensions': {
+                                'width_cm': width_cm,
+                                'height_cm': height_cm,
+                                'depth_cm': depth_cm
+                            },
+                            'estimated_space_needed_cm': width_cm * shortage if width_cm > 0 else 0
+                        }
+                    })
+                else:
+                    # No gap detected and shortage is minor - likely due to depth estimation variance
+                    # Don't flag as violation to avoid false positives
+                    logger.info(f"✅ MINOR SHORTAGE TOLERATED: SKU {sku} ({product_name}) - Expected {expected_qty}, Found {detected_qty} (short by {shortage}), but NO gap detected - assuming fully stocked")
 
             elif detected_qty > expected_qty:
                 # Excess quantity - TOLERATE in simplified mode if small difference
