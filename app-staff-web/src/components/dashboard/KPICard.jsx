@@ -1,9 +1,10 @@
 import { TrendingUp, TrendingDown, Minus, Info } from 'lucide-react';
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import './KPICard.css';
 
 export default function KPICard({ title, subtitle, value, change, changeType, icon: Icon, color = '#3b82f6', gradient, tooltip, noDataMessage }) {
   const [showTooltip, setShowTooltip] = useState(false);
+
   const getTrendIcon = () => {
     if (changeType === 'positive') return <TrendingUp size={16} />;
     if (changeType === 'negative') return <TrendingDown size={16} />;
@@ -16,10 +17,12 @@ export default function KPICard({ title, subtitle, value, change, changeType, ic
     return 'trend-neutral';
   };
 
-  // Use gradient if provided, otherwise use solid color with transparency
-  const iconStyle = gradient
-    ? { background: gradient }
-    : { backgroundColor: `${color}15`, color };
+  // PERFORMANCE FIX: Memoize icon style to avoid recreation on every render
+  const iconStyle = useMemo(() => {
+    return gradient
+      ? { background: gradient }
+      : { backgroundColor: `${color}15`, color };
+  }, [gradient, color]);
 
   return (
     <div className="kpi-card">

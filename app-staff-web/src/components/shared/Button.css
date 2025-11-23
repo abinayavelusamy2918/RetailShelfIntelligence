@@ -90,18 +90,18 @@
   border-color: var(--gray-300);
 }
 
-/* Success Button */
+/* Success Button - Uses CSS variables for theme-aware colors */
 .btn-success {
-  background: linear-gradient(135deg, #e11d48 0%, #f43f5e 100%);
+  background: var(--btn-success-gradient, linear-gradient(135deg, #e11d48 0%, #f43f5e 100%));
   color: var(--text-inverse);
   border-color: transparent;
 }
 
 .btn-success:hover:not(:disabled) {
-  background: linear-gradient(135deg, #f43f5e 0%, #fb7185 100%);
+  background: var(--btn-success-hover-gradient, linear-gradient(135deg, #f43f5e 0%, #fb7185 100%));
   border-color: transparent;
   transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(225, 29, 72, 0.4);
+  box-shadow: var(--btn-success-shadow, 0 4px 12px rgba(225, 29, 72, 0.4));
 }
 
 /* Danger Button */

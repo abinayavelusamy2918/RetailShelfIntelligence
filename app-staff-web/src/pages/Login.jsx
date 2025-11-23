@@ -64,18 +64,20 @@ export default function Login() {
     {
       category: 'Store Staff',
       icon: Users,
+      theme: 'staff',
       accounts: [
-        { name: 'Singapore - Orchard', email: 'staff.sg001@retail.com', location: 'SG' },
-        { name: 'Singapore - Marina', email: 'staff.sg002@retail.com', location: 'SG' },
-        { name: 'Malaysia - KL Central', email: 'staff.my001@retail.com', location: 'MY' },
+        { name: 'Singapore - Orchard', email: 'staff.sg001@retail.com', location: 'SG', theme: 'staff' },
+        { name: 'Singapore - Marina', email: 'staff.sg002@retail.com', location: 'SG', theme: 'staff' },
+        { name: 'Malaysia - KL Central', email: 'staff.my001@retail.com', location: 'MY', theme: 'staff' },
       ]
     },
     {
       category: 'Management',
       icon: Building2,
+      theme: 'management',
       accounts: [
-        { name: 'Store Manager', email: 'manager@retail.com', role: 'Manager' },
-        { name: 'Brand Manager', email: 'brand@retail.com', role: 'Brand' },
+        { name: 'Store Manager', email: 'manager@retail.com', role: 'Manager', theme: 'manager' },
+        { name: 'Brand Manager', email: 'brand@retail.com', role: 'Brand', theme: 'brand' },
       ]
     }
   ];
@@ -207,7 +209,7 @@ export default function Login() {
                         <button
                           key={accIdx}
                           onClick={() => quickLogin(account.email)}
-                          className="demo-btn"
+                          className={`demo-btn demo-btn-${account.theme}`}
                           disabled={loading}
                         >
                           <div className="demo-btn-content">
@@ -216,7 +218,7 @@ export default function Login() {
                               <span className="demo-btn-email">{account.email}</span>
                             </div>
                             {(account.location || account.role) && (
-                              <span className="demo-btn-badge">
+                              <span className={`demo-btn-badge badge-${account.theme}`}>
                                 {account.location || account.role}
                               </span>
                             )}

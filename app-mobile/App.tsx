@@ -11,6 +11,7 @@ import SettingsScreen from './src/screens/SettingsScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import DashboardScreen from './src/screens/DashboardScreen';
 import MyActionsScreen from './src/screens/MyActionsScreen';
+import PlaygroundScreen from './src/screens/PlaygroundScreen';
 import { setLogoutCallback } from './src/services/api';
 import Colors from './src/constants/colors';
 import Spacing from './src/constants/spacing';
@@ -42,6 +43,7 @@ function MenuModal({ visible, onClose }: any) {
     { name: 'Dashboard', screen: 'Dashboard' },
     { name: 'My Actions', screen: 'MyActions' },
     { name: 'Capture Shelf', screen: 'Camera' },
+    { name: 'Media Playground', screen: 'Playground' },
     { name: 'Upload History', screen: 'History' },
     { name: 'Settings', screen: 'Settings' },
   ];
@@ -193,6 +195,11 @@ function Navigator({ menuVisible, setMenuVisible }: any) {
           name="Settings"
           component={SettingsScreen}
           options={{ title: 'Settings' }}
+        />
+        <Stack.Screen
+          name="Playground"
+          component={PlaygroundScreen}
+          options={{ title: 'Media Playground' }}
         />
       </Stack.Navigator>
 

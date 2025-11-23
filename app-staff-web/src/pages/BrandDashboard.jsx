@@ -229,7 +229,7 @@ export default function BrandDashboard() {
       />
 
       {/* KPI Cards Grid - Always Visible */}
-      <div className="kpi-grid">
+      <div className="kpi-grid brand-manager-bg">
         <div className="kpi-card">
           <div className="kpi-header">
             <div className="kpi-icon" style={{ background: 'linear-gradient(135deg, #e11d48 0%, #f43f5e 100%)' }}>

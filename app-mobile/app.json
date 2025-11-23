@@ -52,7 +52,8 @@
           "cameraPermissionText": "$(PRODUCT_NAME) needs access to your camera for real-time shelf image quality analysis.",
           "enableMicrophonePermission": false
         }
-      ]
+      ],
+      "expo-asset"
     ]
   }
 }

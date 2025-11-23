@@ -3,6 +3,8 @@ import { format, subDays } from 'date-fns';
 import { Activity, AlertTriangle, CheckCircle, TrendingUp, BarChart3, Calendar, ClipboardList, Info, X, Clock, Target, Package, Users, DollarSign, ShoppingCart } from 'lucide-react';
 import { analyticsAPI, actionsAPI, salesAnalyticsAPI } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
+import { getGradient, getHeaderContainerShadow } from '../constants/personaThemes';
 import './Dashboard.css';
 
 // Eager-load KPI cards (small, always visible)
@@ -69,6 +71,7 @@ const ACTION_TYPE_NAMES = {
 
 export default function Dashboard() {
   const { user } = useAuth();
+  const { personaTheme } = useTheme();
   // Set default tab to compliance overview for all users
   const [activeTab, setActiveTab] = useState('overview');
   const [loading, setLoading] = useState(false);
@@ -444,7 +447,9 @@ export default function Dashboard() {
         return (
           <>
             {/* KPI Cards - with regional benchmarks ONLY for regional managers */}
-            <div className="kpi-grid">
+            <div
+              className={`kpi-grid ${user?.role === 'store_manager' ? 'store-manager-bg' : user?.role === 'store_staff' ? 'store-staff-bg' : ''}`}
+            >
               {user?.role === 'regional_manager' && regionalBenchmarks && regionalBenchmarks.store_id ? (
                 <>
                   <RegionalBenchmarkCard
@@ -532,7 +537,7 @@ export default function Dashboard() {
                     change={timeComparison?.week_over_week_change}
                     changeType={timeComparison?.week_over_week_change !== null && timeComparison?.week_over_week_change <= 0 ? 'positive' : 'negative'}
                     icon={AlertTriangle}
-                    gradient="linear-gradient(135deg, #ef4444 0%, #dc2626 100%)"
+                    gradient={getGradient(personaTheme, 'dark')}
                     tooltip="Number of pending actions. Decrease is positive."
                     noDataMessage={timeComparison?.week_over_week_change === null ? "Insufficient data for trend" : null}
                   />
@@ -598,7 +603,7 @@ export default function Dashboard() {
                     change={timeComparison?.week_over_week_change}
                     changeType={timeComparison?.week_over_week_change !== null && timeComparison?.week_over_week_change <= 0 ? 'positive' : 'negative'}
                     icon={AlertTriangle}
-                    gradient="linear-gradient(135deg, #ef4444 0%, #dc2626 100%)"
+                    gradient={getGradient(personaTheme, 'dark')}
                     tooltip="Number of actions awaiting completion. Lower is better."
                     noDataMessage={timeComparison?.week_over_week_change === null ? "Insufficient data for trend" : null}
                   />
@@ -617,7 +622,9 @@ export default function Dashboard() {
                     Detailed performance indicators for store management
                   </p>
                 </div>
-                <div className="kpi-grid">
+                <div
+                  className={`kpi-grid ${user?.role === 'store_manager' ? 'store-manager-bg' : user?.role === 'store_staff' ? 'store-staff-bg' : ''}`}
+                >
                   {completionRate && (
                     <KPICard
                       title="Action Completion Rate"
@@ -880,7 +887,12 @@ export default function Dashboard() {
         return (
           <div className="charts-grid">
             {/* Revenue KPI Cards */}
-            <div className="kpi-grid" style={{ gridColumn: '1 / -1' }}>
+            <div
+              className={`kpi-grid ${user?.role === 'store_manager' ? 'store-manager-bg' : user?.role === 'store_staff' ? 'store-staff-bg' : ''}`}
+              style={{
+                gridColumn: '1 / -1'
+              }}
+            >
               <RevenueKPICard
                 title="Total Revenue"
                 value={salesKPIs?.total_revenue || 0}
@@ -1016,7 +1028,7 @@ export default function Dashboard() {
                         padding: '0.5rem 1rem',
                         borderRadius: '6px',
                         border: 'none',
-                        background: 'linear-gradient(135deg, #e11d48 0%, #f43f5e 100%)',
+                        background: 'var(--gradient-primary)',
                         color: '#fff',
                         fontSize: '14px',
                         fontWeight: '500',
@@ -1146,7 +1158,7 @@ export default function Dashboard() {
                               padding: '6px 16px',
                               borderRadius: '6px',
                               border: 'none',
-                              background: resolvingActionId === action.action_id ? '#9ca3af' : 'linear-gradient(135deg, #e11d48 0%, #f43f5e 100%)',
+                              background: resolvingActionId === action.action_id ? '#9ca3af' : 'var(--gradient-primary)',
                               color: '#fff',
                               fontSize: '14px',
                               fontWeight: '500',
@@ -1311,7 +1323,12 @@ export default function Dashboard() {
   return (
     <div className="container">
       {/* Unified Dashboard Header with Date Filter */}
-      <div className="dashboard-header-container">
+      <div
+        className="dashboard-header-container"
+        style={{
+          boxShadow: getHeaderContainerShadow(personaTheme)
+        }}
+      >
         <div className="page-header">
           <div>
             <h1 className="page-title">

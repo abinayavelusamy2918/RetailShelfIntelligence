@@ -43,7 +43,7 @@ export default function BrandInsights({ loading, insights, brandName }) {
               <AlertCircle size={16} />
             </div>
             <div className="insight-text">
-              <strong>Unable to Generate Insights</strong>
+              <span className="insight-title">Unable to Generate Insights</span>
               <p>{insights.error}</p>
             </div>
           </div>
@@ -57,7 +57,7 @@ export default function BrandInsights({ loading, insights, brandName }) {
                   {insight.icon}
                 </div>
                 <div className="insight-text">
-                  <strong>{insight.title}</strong>
+                  <span className="insight-title">{insight.title}</span>
                   <p>{insight.message}</p>
                 </div>
               </div>
@@ -68,7 +68,7 @@ export default function BrandInsights({ loading, insights, brandName }) {
                 <Info size={16} />
               </div>
               <div className="insight-text">
-                <strong>No Insights Available</strong>
+                <span className="insight-title">No Insights Available</span>
                 <p>Once {brandName} has more data, AI will highlight top opportunities and risks.</p>
               </div>
             </div>
@@ -95,6 +95,10 @@ function generateBrandInsights(insights) {
     const cleaned = (raw || '')
       .replace(/\[.*?\]/g, '') // remove bracketed meta like [Priority: High]
       .replace(/^\d+[\).\s-]*/, '') // remove leading numbers
+      .replace(/\*\*(.*?)\*\*/g, '$1') // remove markdown bold **text**
+      .replace(/__(.*?)__/g, '$1') // remove markdown bold __text__
+      .replace(/\*(.*?)\*/g, '$1') // remove markdown italic *text*
+      .replace(/_(.*?)_/g, '$1') // remove markdown italic _text_
       .trim();
 
     // Split by arrow if present

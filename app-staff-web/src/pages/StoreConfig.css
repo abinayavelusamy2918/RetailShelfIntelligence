@@ -15,15 +15,27 @@
   background: rgba(255, 255, 255, 0.1);
   backdrop-filter: blur(10px);
   border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid var(--card-border-color, rgba(255, 255, 255, 0.2));
   overflow: hidden;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
+  box-shadow: var(--card-shadow, 0 8px 32px rgba(0, 0, 0, 0.1));
+  transition: all var(--transition-base);
+}
+
+.config-card:hover {
+  border-color: var(--theme-primary-light, rgba(255, 255, 255, 0.3));
+  box-shadow: var(--card-hover-shadow, 0 12px 48px rgba(0, 0, 0, 0.15));
+  transform: translateY(-2px);
 }
 
 [data-theme='light'] .config-card {
   background: #ffffff;
-  border: 1px solid #e5e7eb;
-  box-shadow: 0 4px 20px rgba(225, 29, 72, 0.2);
+  border: 1px solid var(--card-border-color, #e5e7eb);
+  box-shadow: var(--card-shadow, 0 4px 20px rgba(0, 0, 0, 0.15));
+}
+
+[data-theme='light'] .config-card:hover {
+  border-color: var(--theme-primary, #e5e7eb);
+  box-shadow: var(--card-hover-shadow, 0 6px 24px rgba(0, 0, 0, 0.2));
 }
 
 /* ============================================================================
@@ -461,28 +473,28 @@
 }
 
 .config-btn-primary {
-  background: linear-gradient(135deg, #e11d48 0%, #f43f5e 100%);
+  background: var(--btn-success-gradient, linear-gradient(135deg, #e11d48 0%, #f43f5e 100%));
   color: white;
   border: 1px solid transparent;
 }
 
 [data-theme='light'] .config-btn-primary {
-  background: linear-gradient(135deg, #e11d48 0%, #f43f5e 100%);
+  background: var(--btn-success-gradient, linear-gradient(135deg, #e11d48 0%, #f43f5e 100%));
   color: white;
   border: 1px solid transparent;
 }
 
 .config-btn-primary:hover {
-  background: linear-gradient(135deg, #f43f5e 0%, #fb7185 100%);
+  background: var(--btn-success-hover-gradient, linear-gradient(135deg, #f43f5e 0%, #fb7185 100%));
   border-color: transparent;
   transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(225, 29, 72, 0.4);
+  box-shadow: var(--btn-success-shadow, 0 4px 12px rgba(225, 29, 72, 0.4));
 }
 
 [data-theme='light'] .config-btn-primary:hover {
-  background: linear-gradient(135deg, #f43f5e 0%, #fb7185 100%);
+  background: var(--btn-success-hover-gradient, linear-gradient(135deg, #f43f5e 0%, #fb7185 100%));
   border-color: transparent;
-  box-shadow: 0 4px 12px rgba(225, 29, 72, 0.4);
+  box-shadow: var(--btn-success-shadow, 0 4px 12px rgba(225, 29, 72, 0.4));
 }
 
 .config-btn-secondary {
@@ -613,7 +625,7 @@
 [data-theme='light'] .slot-editor-content {
   background: #ffffff;
   border: 1px solid #e5e7eb;
-  box-shadow: 0 4px 20px rgba(225, 29, 72, 0.2);
+  box-shadow: var(--card-shadow, 0 4px 20px rgba(0, 0, 0, 0.15));
 }
 
 .slot-editor-header {

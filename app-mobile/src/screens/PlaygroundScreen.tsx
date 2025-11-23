@@ -18,6 +18,8 @@ import {
   Dimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as FileSystem from 'expo-file-system';
+import { Asset } from 'expo-asset';
 import { useStore } from '../context/StoreContext';
 import ApiService from '../services/api';
 
@@ -32,63 +34,42 @@ interface SampleMedia {
   thumbnailSource: any; // require() return type
   fileSource?: any; // For videos, separate file
   category: string;
-  expectedViolations: number;
-  expectedProducts: number;
 }
 
-// Sample media items - these would reference actual assets in the app
+// Sample media items with actual shelf images
 const SAMPLE_MEDIA: SampleMedia[] = [
   {
     id: 'cereal-1',
     type: 'image',
-    title: 'Cereal Aisle - Good',
-    description: 'Well-stocked cereal shelf with minor issues',
-    thumbnailSource: require('../../assets/samples/cereal_sample_1.jpg'), // Placeholder - needs actual asset
+    title: 'Cereal Aisle - View 1',
+    description: 'Post Honey Bunches, Weet-Bix, Great Grains',
+    thumbnailSource: require('../../assets/samples/cereals1.jpeg'),
     category: 'Cereals',
-    expectedViolations: 2,
-    expectedProducts: 12,
   },
   {
     id: 'cereal-2',
     type: 'image',
-    title: 'Cereal Aisle - Issues',
-    description: 'Multiple out-of-stock and misplaced items',
-    thumbnailSource: require('../../assets/samples/cereal_sample_2.jpg'), // Placeholder
+    title: 'Cereal Aisle - View 2',
+    description: 'Different angle showing product arrangement',
+    thumbnailSource: require('../../assets/samples/cereals2.jpeg'),
     category: 'Cereals',
-    expectedViolations: 5,
-    expectedProducts: 8,
   },
   {
-    id: 'snacks-1',
+    id: 'cereal-3',
     type: 'image',
-    title: 'Snacks Section',
-    description: 'Chips and snacks with planogram violations',
-    thumbnailSource: require('../../assets/samples/snacks_sample_1.jpg'), // Placeholder
-    category: 'Snacks',
-    expectedViolations: 3,
-    expectedProducts: 10,
+    title: 'Cereal Aisle - View 3',
+    description: 'Another perspective for testing',
+    thumbnailSource: require('../../assets/samples/cereals3.jpeg'),
+    category: 'Cereals',
   },
   {
     id: 'video-1',
     type: 'video',
     title: 'Cereal Shelf Video',
-    description: '5-second pan across cereal shelf',
-    thumbnailSource: require('../../assets/samples/video_thumb_1.jpg'), // Placeholder
-    fileSource: require('../../assets/samples/shelf_video_1.mp4'), // Placeholder
+    description: 'Video scan of cereal section',
+    thumbnailSource: require('../../assets/samples/video_thumb_1.jpg'),
+    fileSource: require('../../assets/samples/ceralsvideo.mp4'),
     category: 'Cereals',
-    expectedViolations: 4,
-    expectedProducts: 15,
-  },
-  {
-    id: 'video-2',
-    type: 'video',
-    title: 'Snacks Shelf Video',
-    description: 'Quick scan of snacks section',
-    thumbnailSource: require('../../assets/samples/video_thumb_2.jpg'), // Placeholder
-    fileSource: require('../../assets/samples/shelf_video_2.mp4'), // Placeholder
-    category: 'Snacks',
-    expectedViolations: 2,
-    expectedProducts: 12,
   },
 ];
 
@@ -106,57 +87,43 @@ export default function PlaygroundScreen({ navigation }: any) {
     setUploading(sample.id);
 
     try {
-      // In a real implementation, we would:
-      // 1. Get the actual file URI from the asset
-      // 2. Upload it through the appropriate endpoint
+      console.log(`[Playground] Starting upload for ${sample.title}...`);
 
-      // For now, simulate with a placeholder approach
-      Alert.alert(
-        'Sample Upload',
-        `This feature requires bundling sample media files into the app.\n\n` +
-        `Sample: ${sample.title}\n` +
-        `Type: ${sample.type}\n` +
-        `Category: ${sample.category}\n\n` +
-        `Expected Results:\n` +
-        `- ${sample.expectedProducts} products detected\n` +
-        `- ${sample.expectedViolations} violations found\n\n` +
-        `To enable this:\n` +
-        `1. Add sample images/videos to assets/samples/\n` +
-        `2. Update require() paths in this file\n` +
-        `3. Implement file URI extraction for upload`,
-        [{ text: 'OK' }]
-      );
+      // Step 1: Load and download the bundled asset to get a local URI
+      const assetModule = sample.type === 'video' ? sample.fileSource : sample.thumbnailSource;
+      const asset = Asset.fromModule(assetModule);
 
-      // Mock result for demonstration
-      const mockResult = {
-        scanId: `DEMO_${sample.id}_${Date.now()}`,
-        success: true,
-        detections: sample.expectedProducts,
-        violations: sample.expectedViolations,
-        timestamp: new Date().toISOString(),
-      };
+      if (!asset.downloaded) {
+        console.log('[Playground] Downloading asset...');
+        await asset.downloadAsync();
+      }
 
-      setUploadResults((prev) => ({
-        ...prev,
-        [sample.id]: mockResult,
-      }));
+      const localUri = asset.localUri || asset.uri;
+      console.log(`[Playground] Asset URI: ${localUri}`);
 
-      // Uncomment when assets are available:
-      /*
+      // Step 2: Upload to backend based on type
       const timestamp = new Date().toISOString();
-      const result = sample.type === 'image'
-        ? await ApiService.uploadImage(
-            sample.fileSource || sample.thumbnailSource,
-            sample.category,
-            timestamp,
-            'PLAYGROUND_DEMO'
-          )
-        : await ApiService.uploadVideo(
-            sample.fileSource,
-            sample.category,
-            timestamp,
-            'PLAYGROUND_DEMO'
-          );
+      let result;
+
+      if (sample.type === 'image') {
+        console.log('[Playground] Uploading image...');
+        result = await ApiService.uploadImage(
+          localUri,
+          sample.category,
+          timestamp,
+          storeId
+        );
+      } else {
+        console.log('[Playground] Uploading video...');
+        result = await ApiService.uploadVideo(
+          localUri,
+          sample.category,
+          timestamp,
+          storeId
+        );
+      }
+
+      console.log('[Playground] Upload result:', result);
 
       if (result.success) {
         setUploadResults((prev) => ({
@@ -168,20 +135,23 @@ export default function PlaygroundScreen({ navigation }: any) {
           'Success!',
           `${sample.type === 'video' ? 'Video processed' : 'Image analyzed'} successfully!\n\n` +
           `Scan ID: ${result.scanId}\n\n` +
-          `View results in the Scan History tab.`,
+          `View results in Upload History and My Actions.`,
           [
             { text: 'View History', onPress: () => navigation.navigate('History') },
+            { text: 'View Actions', onPress: () => navigation.navigate('MyActions') },
             { text: 'OK' },
           ]
         );
       } else {
         Alert.alert('Upload Failed', result.message || 'Unknown error');
       }
-      */
 
     } catch (error: any) {
-      console.error('Sample upload error:', error);
-      Alert.alert('Error', error.message || 'Failed to upload sample');
+      console.error('[Playground] Upload error:', error);
+      Alert.alert(
+        'Upload Failed',
+        error.message || 'Failed to upload sample. Please try again.'
+      );
     } finally {
       setUploading(null);
     }
@@ -199,22 +169,12 @@ export default function PlaygroundScreen({ navigation }: any) {
         disabled={isUploading}
       >
         <View style={styles.cardImageContainer}>
-          {/* Placeholder - in production, use actual thumbnails */}
-          <View style={styles.placeholderImage}>
-            <Ionicons
-              name={sample.type === 'video' ? 'videocam' : 'image'}
-              size={48}
-              color="#999"
-            />
-          </View>
-
-          {/* Uncomment when assets are available:
+          {/* Display actual thumbnail images */}
           <Image
             source={sample.thumbnailSource}
             style={styles.cardImage}
             resizeMode="cover"
           />
-          */}
 
           {sample.type === 'video' && (
             <View style={styles.videoOverlay}>
@@ -238,19 +198,19 @@ export default function PlaygroundScreen({ navigation }: any) {
 
           <View style={styles.cardMeta}>
             <View style={styles.metaItem}>
-              <Ionicons name="cube-outline" size={14} color="#666" />
-              <Text style={styles.metaText}>{sample.expectedProducts} items</Text>
+              <Ionicons name="folder-outline" size={14} color="#666" />
+              <Text style={styles.metaText}>{sample.category}</Text>
             </View>
             <View style={styles.metaItem}>
-              <Ionicons name="warning-outline" size={14} color="#ff9800" />
-              <Text style={styles.metaText}>{sample.expectedViolations} issues</Text>
+              <Ionicons name={sample.type === 'video' ? 'videocam' : 'image'} size={14} color="#666" />
+              <Text style={styles.metaText}>{sample.type}</Text>
             </View>
           </View>
 
-          {result && (
+          {result && result.success && (
             <View style={styles.resultBadge}>
               <Ionicons name="checkmark-circle" size={16} color="#4CAF50" />
-              <Text style={styles.resultText}>Analyzed</Text>
+              <Text style={styles.resultText}>Uploaded</Text>
             </View>
           )}
         </View>
@@ -286,19 +246,42 @@ export default function PlaygroundScreen({ navigation }: any) {
 
       {/* Media Grid */}
       <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
-        <Text style={styles.sectionTitle}>Sample Images</Text>
-        <View style={styles.grid}>
-          {SAMPLE_MEDIA.filter((s) => s.type === 'image').map(renderMediaCard)}
-        </View>
+        {SAMPLE_MEDIA.length === 0 ? (
+          /* Empty State */
+          <View style={styles.emptyState}>
+            <Ionicons name="images-outline" size={64} color="#ccc" />
+            <Text style={styles.emptyStateTitle}>No Sample Media Yet</Text>
+            <Text style={styles.emptyStateText}>
+              Sample images and videos can be added to demonstrate the shelf scanning feature.
+            </Text>
+            <Text style={styles.emptyStateHint}>
+              For now, use the "Capture Shelf" screen to take photos or videos of actual shelves.
+            </Text>
+            <TouchableOpacity
+              style={styles.captureButton}
+              onPress={() => navigation.navigate('Camera')}
+            >
+              <Ionicons name="camera" size={20} color="#fff" />
+              <Text style={styles.captureButtonText}>Go to Capture Shelf</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <>
+            <Text style={styles.sectionTitle}>Sample Images</Text>
+            <View style={styles.grid}>
+              {SAMPLE_MEDIA.filter((s) => s.type === 'image').map(renderMediaCard)}
+            </View>
 
-        <Text style={styles.sectionTitle}>Sample Videos</Text>
-        <View style={styles.grid}>
-          {SAMPLE_MEDIA.filter((s) => s.type === 'video').map(renderMediaCard)}
-        </View>
+            <Text style={styles.sectionTitle}>Sample Videos</Text>
+            <View style={styles.grid}>
+              {SAMPLE_MEDIA.filter((s) => s.type === 'video').map(renderMediaCard)}
+            </View>
+          </>
+        )}
 
         {/* Instructions */}
         <View style={styles.instructions}>
-          <Text style={styles.instructionsTitle}>How to Enable Sample Media:</Text>
+          <Text style={styles.instructionsTitle}>How to Add Sample Media:</Text>
           <Text style={styles.instructionsText}>
             1. Add sample images (JPG/PNG) to:{'\n'}
             <Text style={styles.code}>   app-mobile/assets/samples/</Text>
@@ -307,10 +290,10 @@ export default function PlaygroundScreen({ navigation }: any) {
             2. Add sample videos (MP4) to the same folder
           </Text>
           <Text style={styles.instructionsText}>
-            3. Update the require() paths in PlaygroundScreen.tsx
+            3. Update the SAMPLE_MEDIA array in PlaygroundScreen.tsx
           </Text>
           <Text style={styles.instructionsText}>
-            4. Rebuild the app to bundle the assets
+            4. Restart Expo to bundle the new assets
           </Text>
         </View>
       </ScrollView>
@@ -505,5 +488,51 @@ const styles = StyleSheet.create({
     backgroundColor: '#f5f5f5',
     paddingHorizontal: 4,
     fontSize: 12,
+  },
+  emptyState: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 60,
+    paddingHorizontal: 40,
+  },
+  emptyStateTitle: {
+    fontSize: 20,
+    fontWeight: '600',
+    color: '#333',
+    marginTop: 16,
+    marginBottom: 8,
+  },
+  emptyStateText: {
+    fontSize: 14,
+    color: '#666',
+    textAlign: 'center',
+    marginBottom: 8,
+    lineHeight: 20,
+  },
+  emptyStateHint: {
+    fontSize: 13,
+    color: '#999',
+    textAlign: 'center',
+    marginBottom: 24,
+    lineHeight: 18,
+  },
+  captureButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#2196F3',
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    borderRadius: 8,
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+  },
+  captureButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+    marginLeft: 8,
   },
 });

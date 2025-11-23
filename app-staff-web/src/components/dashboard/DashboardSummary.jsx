@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Sparkles, TrendingUp, TrendingDown, AlertCircle, CheckCircle, Info } from 'lucide-react';
 import './DashboardSummary.css';
 
@@ -11,6 +12,16 @@ import './DashboardSummary.css';
  * - Insights reference actual numbers visible on the dashboard
  */
 export default function DashboardSummary({ data, userRole, activeTab, loading }) {
+  // NOTE: Pattern CSS variables are set globally in App.jsx
+  // No need for inline styles - CSS uses global CSS variables
+
+  // PERFORMANCE FIX: Memoize insights generation to avoid recalculating on every render
+  // This was especially problematic during scrolling as generateInsights is computationally expensive
+  const insights = useMemo(() => {
+    if (loading) return [];
+    return generateInsights(data, userRole, activeTab);
+  }, [data, userRole, activeTab, loading]);
+
   if (loading) {
     return (
       <div className="dashboard-summary loading">
@@ -25,9 +36,6 @@ export default function DashboardSummary({ data, userRole, activeTab, loading })
       </div>
     );
   }
-
-  // Generate insights based on user role, data, and active tab
-  const insights = generateInsights(data, userRole, activeTab);
 
   if (insights.length === 0) {
     return null;
@@ -48,7 +56,7 @@ export default function DashboardSummary({ data, userRole, activeTab, loading })
               {insight.icon}
             </div>
             <div className="insight-text">
-              <strong>{insight.title}</strong>
+              <span className="insight-title">{insight.title}</span>
               <p>{insight.message}</p>
             </div>
           </div>

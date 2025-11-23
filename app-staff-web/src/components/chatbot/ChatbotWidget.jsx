@@ -1,5 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { MessageCircle, X, Send, Sparkles } from 'lucide-react';
+import { useTheme } from '../../context/ThemeContext';
+import { getGradient } from '../../constants/personaThemes';
 import './ChatbotWidget.css';
 
 const DEFAULT_API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
@@ -146,6 +148,9 @@ export default function ChatbotWidget({
     }
   };
 
+  const { personaTheme } = useTheme();
+  const chatbotGradient = getGradient(personaTheme, 'dark');
+
   return (
     <>
       {/* Floating Chat Button */}
@@ -153,6 +158,7 @@ export default function ChatbotWidget({
         <button
           onClick={() => setIsOpen(true)}
           className="chatbot-float-button"
+          style={{ background: chatbotGradient }}
           aria-label={ariaLabel}
         >
           <Sparkles size={24} />
@@ -164,7 +170,7 @@ export default function ChatbotWidget({
       {isOpen && (
         <div className="chatbot-panel">
           {/* Header */}
-          <div className="chatbot-header">
+          <div className="chatbot-header" style={{ background: chatbotGradient }}>
             <div className="chatbot-header-left">
               <Sparkles size={20} className="chatbot-icon" />
               <div>
@@ -184,7 +190,7 @@ export default function ChatbotWidget({
           <div className="chatbot-messages">
             {messages.map((msg, idx) => (
               <div key={idx} className={`chatbot-message chatbot-message-${msg.role}`}>
-                <div className="message-content">
+                <div className="message-content" style={msg.role === 'user' ? { background: chatbotGradient } : {}}>
                   {msg.content}
                 </div>
 
@@ -197,6 +203,10 @@ export default function ChatbotWidget({
                         onClick={() => handleSuggestionClick(suggestion)}
                         className="suggestion-chip"
                         disabled={loading}
+                        style={{
+                          '--chip-hover-border': personaTheme.primaryHover,
+                          '--chip-hover-color': personaTheme.primaryHover
+                        }}
                       >
                         {suggestion}
                       </button>
@@ -234,11 +244,16 @@ export default function ChatbotWidget({
               placeholder={placeholder}
               disabled={loading}
               rows="1"
+              style={{
+                '--input-focus-border': personaTheme.primaryHover,
+                '--input-focus-shadow': personaTheme.focusRing
+              }}
             />
             <button
               onClick={() => sendMessage()}
               disabled={loading || !input.trim()}
               className="chatbot-send-btn"
+              style={{ background: chatbotGradient }}
               aria-label="Send message"
             >
               <Send size={20} />

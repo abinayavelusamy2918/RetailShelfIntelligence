@@ -2,8 +2,8 @@ import Constants from 'expo-constants';
 
 // API Configuration
 export const API_CONFIG = {
-  BASE_URL: 'http://172.20.10.13:8000',  // Current local network IP
-  //BASE_URL: 'http://192.168.18.85:8000',  // Old IP
+  BASE_URL: 'http://192.168.18.85:8000',  // Current local network IP - API runs on port 8000
+  //BASE_URL: 'http://172.20.10.13:8000',  // Old IP
   //BASE_URL: 'http://172.20.10.11:8000',  // Hotspot IP
   //BASE_URL: "http://111.65.50.96:8000",
   //BASE_URL: 'http://192.168.15.64:8000',

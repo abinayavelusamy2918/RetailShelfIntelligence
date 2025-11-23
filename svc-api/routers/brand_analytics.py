@@ -1132,6 +1132,9 @@ async def get_brand_ai_insights(
     """
     Generate AI-powered insights about brand performance using GPT-4.
 
+    IMPORTANT: This endpoint uses the EXACT SAME data source as the dashboard
+    to ensure consistency between displayed metrics and AI insights.
+
     Returns actionable insights based on:
     - Overall brand performance trends
     - Store-level execution issues
@@ -1141,8 +1144,6 @@ async def get_brand_ai_insights(
     """
 
     try:
-        from services.chatbot.brand_chatbot import BrandChatbotService
-        from fastapi import Request
         import os
 
         # Get a dummy request token - for insights we'll fetch data directly
@@ -1154,140 +1155,109 @@ async def get_brand_ai_insights(
                 detail="AI Insights service not available: OPENAI_API_KEY not configured"
             )
 
-        # Get brand dashboard data to generate insights
-        conn = get_db()
-        cursor = conn.cursor()
+        # ============================================================================
+        # CRITICAL: Use the EXACT same data fetching logic as get_brand_dashboard
+        # This ensures AI insights reference the same numbers shown on the dashboard
+        # ============================================================================
 
-        try:
-            from_date = (datetime.now() - timedelta(days=days)).strftime('%Y-%m-%d')
+        # Call the dashboard endpoint to get the exact same data
+        dashboard_data = await get_brand_dashboard(
+            brand_id=brand_id,
+            store_id=None,
+            days=days,
+            current_user=current_user
+        )
 
-            # Get brand metadata
-            cursor.execute("""
-                SELECT * FROM brand_metadata WHERE brand_id = ? OR brand_name = ?
-            """, (brand_id, brand_id))
-            brand_info = cursor.fetchone()
+        # Extract metrics from dashboard data (single source of truth)
+        brand_info = dashboard_data["brand"]
+        summary = dashboard_data["summary_metrics"]
+        top_stores = dashboard_data["top_performing_stores"]
+        bottom_stores = dashboard_data["bottom_performing_stores"]
 
-            if not brand_info:
-                raise HTTPException(status_code=404, detail=f"Brand {brand_id} not found")
+        # Generate AI insights using GPT-4
+        from openai import AsyncOpenAI
+        client = AsyncOpenAI(api_key=api_key)
 
-            actual_brand_id = brand_info["brand_id"]
+        context_data = {
+            "brand": brand_info["brand_name"],
+            "days": days,
+            "share_of_shelf": round(summary["share_of_shelf_pct"], 1),
+            "compliance_score": round(summary["compliance_score_pct"], 1),
+            "restock_compliance": round(summary["restock_compliance_pct"], 1),
+            "planogram_compliance": round(summary["planogram_compliance_pct"], 1),
+            "oos_rate": round(summary["oos_rate_pct"], 1),
+            "total_revenue": round(summary["total_revenue"], 2),
+            "total_units_sold": summary["total_units_sold"],
+            "top_stores": top_stores[:3],
+            "bottom_stores": bottom_stores[:3] if len(bottom_stores) > 0 else [],
+            "total_stores": summary["store_count"]
+        }
 
-            # Get summary metrics
-            cursor.execute(f"""
-                SELECT AVG(share_of_shelf_pct) as avg_share_of_shelf
-                FROM v_brand_share_of_shelf
-                WHERE brand_id = ? AND scan_date >= ?
-            """, (actual_brand_id, from_date))
-            share_data = cursor.fetchone()
+        prompt = f"""As a retail analytics AI, analyze this brand performance data and provide 3-4 concise, actionable insights for the brand manager.
 
-            cursor.execute(f"""
-                SELECT AVG(compliance_score_pct) as avg_compliance
-                FROM v_brand_compliance
-                WHERE brand_id = ? AND scan_date >= ?
-            """, (actual_brand_id, from_date))
-            compliance_data = cursor.fetchone()
-
-            cursor.execute(f"""
-                SELECT AVG(oos_rate_pct) as avg_oos_rate
-                FROM v_brand_oos
-                WHERE brand_id = ? AND scan_date >= ?
-            """, (actual_brand_id, from_date))
-            oos_data = cursor.fetchone()
-
-            cursor.execute(f"""
-                SELECT SUM(revenue) as total_revenue
-                FROM v_brand_sales
-                WHERE brand_id = ? AND sale_date >= ?
-            """, (actual_brand_id, from_date))
-            sales_data = cursor.fetchone()
-
-            # Get store rankings
-            cursor.execute("""
-                SELECT store_id, store_name, overall_score, compliance_score, oos_rate, revenue_7d
-                FROM v_brand_store_ranking
-                WHERE brand_id = ?
-                ORDER BY overall_score DESC
-            """, (actual_brand_id,))
-            stores = [dict(row) for row in cursor.fetchall()]
-
-            # Generate AI insights using GPT-4
-            from openai import AsyncOpenAI
-            client = AsyncOpenAI(api_key=api_key)
-
-            context_data = {
-                "brand": brand_info["brand_name"],
-                "days": days,
-                "share_of_shelf": round(share_data["avg_share_of_shelf"] or 0, 1),
-                "compliance_score": round(compliance_data["avg_compliance"] or 0, 1),
-                "oos_rate": round(oos_data["avg_oos_rate"] or 0, 1),
-                "total_revenue": round(sales_data["total_revenue"] or 0, 2),
-                "top_stores": stores[:3],
-                "bottom_stores": stores[-3:] if len(stores) > 3 else [],
-                "total_stores": len(stores)
-            }
-
-            prompt = f"""As a retail analytics AI, analyze this brand performance data and provide 3-4 concise, actionable insights for the brand manager.
+CRITICAL RULE: You MUST use ONLY the exact numbers provided below. DO NOT calculate, estimate, or modify any percentages. These numbers are shown on the brand manager's dashboard and must match exactly.
 
 Brand: {context_data['brand']}
 Period: Last {days} days
 
-Performance Metrics:
+Performance Metrics (EXACT VALUES from dashboard - DO NOT CHANGE):
 - Share of Shelf: {context_data['share_of_shelf']}%
-- Compliance Score: {context_data['compliance_score']}%
-- Out of Stock Rate: {context_data['oos_rate']}%
+- Overall Compliance Score: {context_data['compliance_score']}%
+- Restock Compliance: {context_data['restock_compliance']}%
+- Planogram Compliance: {context_data['planogram_compliance']}%
+- Out of Stock Rate: {context_data['oos_rate']}% (THIS IS THE CORRECT OOS RATE - USE THIS EXACT NUMBER)
 - Total Revenue: ${context_data['total_revenue']:,.2f}
+- Units Sold: {context_data['total_units_sold']:,}
 - Stores: {context_data['total_stores']}
 
 Top Performing Stores:
-{chr(10).join([f"- {s['store_name']} (Score: {s['overall_score']}, Revenue: ${s['revenue_7d']:,.2f})" for s in context_data['top_stores']])}
+{chr(10).join([f"- {s['store_name']} (Overall Score: {s['overall_score']:.1f}, Compliance: {s['compliance_score']:.1f}%, Revenue: ${s['revenue_7d']:,.2f})" for s in context_data['top_stores']]) if context_data['top_stores'] else 'N/A'}
 
 {f'''Bottom Performing Stores:
-{chr(10).join([f"- {s['store_name']} (Score: {s['overall_score']}, OOS: {s['oos_rate']}%)" for s in context_data['bottom_stores']])}''' if context_data['bottom_stores'] else ''}
+{chr(10).join([f"- {s['store_name']} (Overall Score: {s['overall_score']:.1f}, OOS Rate: {s['oos_rate']:.1f}%, Compliance: {s['compliance_score']:.1f}%)" for s in context_data['bottom_stores']])}''' if context_data['bottom_stores'] else ''}
 
 Provide insights in this format:
-1. [Priority Level: Critical/High/Medium] Brief insight title
-   → Specific metric or finding
+1. Brief insight title
+   → Specific metric or finding (COPY the exact numbers from above - do not recalculate)
    → Actionable recommendation
 
 Focus on:
-- Revenue opportunities (OOS reduction, top performers)
-- Execution gaps (compliance, store variability)
-- Strategic priorities (which stores need attention)
-- Quick wins (immediate actions that will move metrics)
+- Out-of-stock impact: If OOS rate is high (>10%), prioritize this. The OOS rate is {context_data['oos_rate']}% - use this number.
+- Compliance gaps: Highlight restock vs planogram compliance differences
+- Revenue opportunities: Store-level execution improvements
+- Strategic priorities: Which stores need attention
 
-Be specific with numbers and store names. Keep each insight under 3 lines."""
+CRITICAL: When mentioning OOS rate, you MUST say exactly "{context_data['oos_rate']}%" - do not use any other number.
+Keep each insight under 3 lines."""
 
-            response = await client.chat.completions.create(
-                model="gpt-4-turbo-preview",
-                messages=[
-                    {"role": "system", "content": "You are a strategic retail analytics AI that provides data-driven, actionable insights for brand managers. Be concise, specific, and prioritize business impact."},
-                    {"role": "user", "content": prompt}
-                ],
-                temperature=0.7,
-                max_tokens=800
-            )
+        response = await client.chat.completions.create(
+            model="gpt-4-turbo-preview",
+            messages=[
+                {"role": "system", "content": "You are a strategic retail analytics AI that provides data-driven, actionable insights for brand managers. Be concise, specific, and prioritize business impact. CRITICAL: You MUST use ONLY the exact numbers provided in the user message - never calculate, estimate, or modify any percentages. When you mention a metric like OOS rate, you must copy the exact percentage shown in the data. Do not perform any calculations or derive new numbers."},
+                {"role": "user", "content": prompt}
+            ],
+            temperature=0.3,
+            max_tokens=800
+        )
 
-            insights_text = response.choices[0].message.content
+        insights_text = response.choices[0].message.content
 
-            # Parse insights into structured format
-            insights = []
-            for line in insights_text.split('\n'):
-                line = line.strip()
-                if line and (line[0].isdigit() or line.startswith('-') or line.startswith('→')):
-                    insights.append(line)
+        # Parse insights into structured format
+        insights = []
+        for line in insights_text.split('\n'):
+            line = line.strip()
+            if line and (line[0].isdigit() or line.startswith('-') or line.startswith('→')):
+                insights.append(line)
 
-            return {
-                "brand_id": brand_id,
-                "brand_name": brand_info["brand_name"],
-                "period_days": days,
-                "generated_at": datetime.now().isoformat(),
-                "metrics_summary": context_data,
-                "insights": insights,
-                "insights_text": insights_text
-            }
-
-        finally:
-            conn.close()
+        return {
+            "brand_id": brand_id,
+            "brand_name": brand_info["brand_name"],
+            "period_days": days,
+            "generated_at": datetime.now().isoformat(),
+            "metrics_summary": context_data,
+            "insights": insights,
+            "insights_text": insights_text
+        }
 
     except HTTPException:
         raise

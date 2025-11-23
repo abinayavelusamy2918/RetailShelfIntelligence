@@ -6,18 +6,15 @@
   border-radius: var(--radius-lg);
   padding: var(--spacing-2xl);
   margin-bottom: var(--spacing-2xl);
-  box-shadow:
-    0 8px 32px rgba(220, 38, 38, 0.35),
-    0 4px 16px rgba(220, 38, 38, 0.25),
-    0 0 0 1px rgba(220, 38, 38, 0.2) inset;
-  border: 1px solid rgba(220, 38, 38, 0.3);
+  box-shadow: var(--dashboard-summary-shadow, 0 8px 32px rgba(0, 0, 0, 0.2));
+  border: 1px solid var(--dashboard-summary-border, rgba(255, 255, 255, 0.1));
   animation: slideIn 0.3s ease-out;
   position: relative;
   overflow: hidden;
   transition: all var(--transition-fast);
 }
 
-/* Toned-down red pattern background - sits behind the content */
+/* Toned-down pattern background - sits behind the content - uses CSS variables from inline styles */
 .dashboard-summary::before {
   content: '';
   position: absolute;
@@ -28,18 +25,18 @@
   z-index: -1;
   border-radius: var(--radius-lg);
   background:
-    linear-gradient(135deg, rgba(220, 38, 38, 0.04) 0%, rgba(153, 27, 27, 0.04) 100%),
-    radial-gradient(circle at 20% 50%, rgba(220, 38, 38, 0.1) 0%, transparent 50%),
-    radial-gradient(circle at 80% 20%, rgba(153, 27, 27, 0.08) 0%, transparent 50%),
-    radial-gradient(circle at 40% 80%, rgba(220, 38, 38, 0.06) 0%, transparent 50%);
+    linear-gradient(135deg, var(--pattern-gradient-start, rgba(220, 38, 38, 0.04)) 0%, var(--pattern-gradient-end, rgba(153, 27, 27, 0.04)) 100%),
+    radial-gradient(circle at 20% 50%, var(--pattern-radial-1, rgba(220, 38, 38, 0.1)) 0%, transparent 50%),
+    radial-gradient(circle at 80% 20%, var(--pattern-radial-2, rgba(153, 27, 27, 0.08)) 0%, transparent 50%),
+    radial-gradient(circle at 40% 80%, var(--pattern-radial-3, rgba(220, 38, 38, 0.06)) 0%, transparent 50%);
   background-color: rgba(0, 0, 0, 0.15);
-  border: 1px solid rgba(220, 38, 38, 0.15);
+  border: 1px solid var(--pattern-border, rgba(220, 38, 38, 0.15));
   box-shadow:
-    0 4px 16px rgba(220, 38, 38, 0.1),
-    inset 0 0 40px rgba(220, 38, 38, 0.03);
+    0 4px 16px var(--pattern-shadow, rgba(220, 38, 38, 0.1)),
+    inset 0 0 40px var(--pattern-inset, rgba(220, 38, 38, 0.03));
 }
 
-/* Subtle diagonal pattern overlay */
+/* Subtle diagonal pattern overlay - uses CSS variables from inline styles */
 .dashboard-summary::after {
   content: '';
   position: absolute;
@@ -53,15 +50,15 @@
       45deg,
       transparent,
       transparent 50px,
-      rgba(220, 38, 38, 0.03) 50px,
-      rgba(220, 38, 38, 0.03) 100px
+      var(--diagonal-color-1, rgba(220, 38, 38, 0.03)) 50px,
+      var(--diagonal-color-1, rgba(220, 38, 38, 0.03)) 100px
     ),
     repeating-linear-gradient(
       -45deg,
       transparent,
       transparent 50px,
-      rgba(153, 27, 27, 0.02) 50px,
-      rgba(153, 27, 27, 0.02) 100px
+      var(--diagonal-color-2, rgba(153, 27, 27, 0.02)) 50px,
+      var(--diagonal-color-2, rgba(153, 27, 27, 0.02)) 100px
     );
   border-radius: var(--radius-lg);
   pointer-events: none;
@@ -70,11 +67,7 @@
 
 [data-theme='light'] .dashboard-summary {
   background: #ffffff;
-  border: 1px solid rgba(220, 38, 38, 0.25);
-  box-shadow:
-    0 8px 24px rgba(220, 38, 38, 0.2),
-    0 4px 12px rgba(220, 38, 38, 0.15),
-    0 0 0 1px rgba(220, 38, 38, 0.1) inset;
+  /* Border and box-shadow are now applied via inline styles with theme-aware colors */
 }
 
 .dashboard-summary:hover {
@@ -86,15 +79,8 @@
 }
 
 [data-theme='light'] .dashboard-summary::before {
-  background:
-    linear-gradient(135deg, rgba(220, 38, 38, 0.02) 0%, rgba(153, 27, 27, 0.02) 100%),
-    radial-gradient(circle at 20% 50%, rgba(220, 38, 38, 0.05) 0%, transparent 50%),
-    radial-gradient(circle at 80% 20%, rgba(153, 27, 27, 0.04) 0%, transparent 50%);
+  /* Uses CSS variables from inline styles - same gradients but with lighter theme colors */
   background-color: #fafafa;
-  border: 1px solid rgba(220, 38, 38, 0.12);
-  box-shadow:
-    0 2px 8px rgba(220, 38, 38, 0.06),
-    inset 0 0 20px rgba(220, 38, 38, 0.02);
 }
 
 [data-theme='light'] .dashboard-summary::after {
@@ -260,22 +246,22 @@
 
 .insight-item.success {
   border-left-color: #10b981;
-  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.18);
+  box-shadow: var(--card-shadow, 0 4px 14px rgba(16, 185, 129, 0.18));
 }
 
 .insight-item.warning {
   border-left-color: #f59e0b;
-  box-shadow: 0 4px 14px rgba(245, 158, 11, 0.18);
+  box-shadow: var(--card-shadow, 0 4px 14px rgba(245, 158, 11, 0.18));
 }
 
 .insight-item.error {
-  border-left-color: #ef4444;
-  box-shadow: 0 4px 14px rgba(239, 68, 68, 0.18);
+  border-left-color: var(--theme-primary, #ef4444);
+  box-shadow: var(--card-shadow, 0 4px 14px rgba(239, 68, 68, 0.18));
 }
 
 .insight-item.info {
   border-left-color: #3b82f6;
-  box-shadow: 0 4px 14px rgba(59, 130, 246, 0.18);
+  box-shadow: var(--card-shadow, 0 4px 14px rgba(59, 130, 246, 0.18));
 }
 
 .insight-icon {
@@ -323,16 +309,16 @@
   color: #1f2937;
 }
 
-.insight-text strong {
+.insight-text .insight-title {
   display: block;
   font-size: var(--text-base);
-  font-weight: var(--font-bold);
+  font-weight: var(--font-normal);
   margin-bottom: var(--spacing-sm);
   color: rgba(255, 255, 255, 0.98);
   letter-spacing: -0.01em;
 }
 
-[data-theme='light'] .insight-text strong {
+[data-theme='light'] .insight-text .insight-title {
   color: #111827;
 }
 
@@ -361,7 +347,7 @@
     padding: var(--spacing-sm);
   }
 
-  .insight-text strong {
+  .insight-text .insight-title {
     font-size: var(--text-sm);
   }
 

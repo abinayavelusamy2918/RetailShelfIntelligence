@@ -7,11 +7,11 @@
   width: 60px;
   height: 60px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%);
+  /* Background is now applied via inline styles with theme-aware gradient */
   border: none;
   color: white;
   cursor: pointer;
-  box-shadow: 0 8px 24px rgba(220, 38, 38, 0.4);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3); /* Neutral shadow */
   display: flex;
   align-items: center;
   justify-content: center;
@@ -21,7 +21,7 @@
 
 .chatbot-float-button:hover {
   transform: scale(1.1);
-  box-shadow: 0 12px 32px rgba(220, 38, 38, 0.6);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4); /* Neutral shadow */
 }
 
 .chatbot-pulse {
@@ -78,7 +78,7 @@
 
 /* Header */
 .chatbot-header {
-  background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%);
+  /* Background is now applied via inline styles with theme-aware gradient */
   color: white;
   padding: 20px;
   display: flex;
@@ -222,7 +222,7 @@
 }
 
 .chatbot-message-user .message-content {
-  background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%);
+  /* Background is now applied via inline styles with theme-aware gradient */
   color: white;
   border-bottom-right-radius: 4px;
 }
@@ -265,10 +265,10 @@
 
 .suggestion-chip:hover:not(:disabled) {
   background: #f3f4f6;
-  border-color: #dc2626;
-  color: #dc2626;
+  border-color: var(--chip-hover-border, #dc2626);
+  color: var(--chip-hover-color, #dc2626);
   transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.2);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1); /* Neutral shadow */
 }
 
 .suggestion-chip:disabled {
@@ -337,8 +337,8 @@
 }
 
 .chatbot-input:focus {
-  border-color: #dc2626;
-  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.1);
+  border-color: var(--input-focus-border, #dc2626);
+  box-shadow: 0 0 0 3px var(--input-focus-shadow, rgba(220, 38, 38, 0.1));
 }
 
 .chatbot-input:disabled {
@@ -347,7 +347,7 @@
 }
 
 .chatbot-send-btn {
-  background: linear-gradient(135deg, #dc2626 0%, #991b1b 100%);
+  /* Background is now applied via inline styles with theme-aware gradient */
   border: none;
   color: white;
   width: 40px;
@@ -363,7 +363,7 @@
 
 .chatbot-send-btn:hover:not(:disabled) {
   transform: scale(1.05);
-  box-shadow: 0 4px 12px rgba(220, 38, 38, 0.4);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3); /* Neutral shadow */
 }
 
 .chatbot-send-btn:disabled {
