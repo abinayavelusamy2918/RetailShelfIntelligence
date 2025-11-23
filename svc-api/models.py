@@ -364,6 +364,7 @@ class UserRole(str, Enum):
     STORE_STAFF = "store_staff"
     STORE_MANAGER = "store_manager"
     REGIONAL_MANAGER = "regional_manager"
+    BRAND_MANAGER = "brand_manager"
 
 
 # User models
@@ -372,6 +373,7 @@ class UserBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)
     role: UserRole
     store_ids: List[str] = Field(default_factory=list, description="List of store IDs user has access to")
+    store_name: Optional[str] = Field(None, description="Primary store name for display")
     is_active: bool = True
 
 

@@ -1,9 +1,9 @@
-from fastapi import FastAPI, HTTPException, File, UploadFile, Form, Query, Depends
+from fastapi import FastAPI, HTTPException, File, UploadFile, Form, Query, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Optional, List
 import os
 import shutil
@@ -12,6 +12,8 @@ import httpx
 import tempfile
 import json
 import yaml
+from collections import defaultdict
+import asyncio
 from timezone_utils import now_sgt, now_sgt_iso
 
 # Import models and database
@@ -42,6 +44,106 @@ from routers.stores import router as stores_router
 from routers.inventory import router as inventory_router
 from routers.store_config import router as store_config_router
 from routers.admin import router as admin_router
+from routers.sales_analytics import router as sales_analytics_router
+from routers.chatbot import router as chatbot_router
+from routers.brand_analytics import router as brand_analytics_router
+from routers.violations import router as violations_router
+from routers.shelf_analytics import router as shelf_analytics_router
+
+def calculate_slot_id_spatial(detection_bbox: List[float], planogram_slots: List[dict]) -> Optional[str]:
+    """
+    Calculate slot_id for a detection using spatial x_range/y_range matching.
+
+    Uses precise planogram slot boundaries to determine which slot contains
+    the detection's center point.
+
+    Args:
+        detection_bbox: [x, y, w, h] normalized coordinates
+        planogram_slots: List of slot dicts with x_range and y_range
+
+    Returns:
+        slot_id string (e.g., "ROW1_COL1") or None if no match
+    """
+    if not planogram_slots or not detection_bbox:
+        return None
+
+    try:
+        # Calculate detection center point
+        det_x, det_y, det_w, det_h = detection_bbox
+        center_x = det_x + det_w / 2
+        center_y = det_y + det_h / 2
+
+        # Find slots containing the center point
+        matching_slots = []
+        for slot in planogram_slots:
+            x_range = slot.get('x_range', [])
+            y_range = slot.get('y_range', [])
+
+            if len(x_range) < 2 or len(y_range) < 2:
+                continue
+
+            x_min, x_max = x_range[0], x_range[1]
+            y_min, y_max = y_range[0], y_range[1]
+
+            # Check if center point is inside this slot's bounds
+            if x_min <= center_x <= x_max and y_min <= center_y <= y_max:
+                matching_slots.append(slot)
+
+        # Return first match (or choose by overlap if multiple)
+        if matching_slots:
+            # If multiple matches (overlap zone), choose slot with largest overlap area
+            if len(matching_slots) > 1:
+                best_slot = None
+                max_overlap = 0.0
+
+                det_x1, det_y1 = det_x, det_y
+                det_x2, det_y2 = det_x + det_w, det_y + det_h
+
+                for slot in matching_slots:
+                    x_range = slot.get('x_range', [0, 0])
+                    y_range = slot.get('y_range', [0, 0])
+                    slot_x1, slot_x2 = x_range[0], x_range[1]
+                    slot_y1, slot_y2 = y_range[0], y_range[1]
+
+                    # Calculate overlap area
+                    x_overlap = max(0, min(det_x2, slot_x2) - max(det_x1, slot_x1))
+                    y_overlap = max(0, min(det_y2, slot_y2) - max(det_y1, slot_y1))
+                    overlap = x_overlap * y_overlap
+
+                    if overlap > max_overlap:
+                        max_overlap = overlap
+                        best_slot = slot
+
+                return best_slot.get('slot_id') if best_slot else None
+            else:
+                return matching_slots[0].get('slot_id')
+
+        # No exact match - find closest slot
+        min_distance = float('inf')
+        closest_slot = None
+
+        for slot in planogram_slots:
+            x_range = slot.get('x_range', [0, 0])
+            y_range = slot.get('y_range', [0, 0])
+
+            slot_center_x = (x_range[0] + x_range[1]) / 2
+            slot_center_y = (y_range[0] + y_range[1]) / 2
+
+            distance = ((center_x - slot_center_x)**2 + (center_y - slot_center_y)**2)**0.5
+
+            if distance < min_distance:
+                min_distance = distance
+                closest_slot = slot
+
+        # Only use closest if within reasonable distance (15% of image)
+        if closest_slot and min_distance <= 0.15:
+            return closest_slot.get('slot_id')
+
+        return None
+
+    except Exception as e:
+        print(f"⚠️  Error in spatial slot matching: {e}")
+        return None
 
 app = FastAPI(
     title="Retail Shelf Intelligence API",
@@ -77,6 +179,15 @@ async def startup_event():
         print(f"⚠️  Failed to initialize POG services: {e}")
         print("   POG matching will be disabled")
 
+# CORS middleware - MUST be added before routes
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 # Include routers
 app.include_router(rules_router)
 app.include_router(auth_router)
@@ -88,15 +199,11 @@ app.include_router(stores_router)
 app.include_router(inventory_router)
 app.include_router(store_config_router)
 app.include_router(admin_router)
-
-# CORS middleware
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+app.include_router(sales_analytics_router)
+app.include_router(chatbot_router)
+app.include_router(brand_analytics_router)
+app.include_router(violations_router)
+app.include_router(shelf_analytics_router)
 
 class HealthResponse(BaseModel):
     status: str
@@ -155,8 +262,9 @@ class ImageUploadResponse(BaseModel):
 @app.post("/api/v1/images/upload", response_model=ImageUploadResponse)
 async def upload_image(
     file: UploadFile = File(...),
-    photos: str = Form(...),  # Category name like "Cereals"
+    photos: str = Form(...),  # Category name like "Cereals" (backward compatibility)
     timestamp: str = Form(...),
+    shelf_id: str = Form(None),  # Optional shelf ID (NEW)
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """
@@ -164,8 +272,9 @@ async def upload_image(
 
     Expected form data:
     - file: Image file (JPEG/PNG)
-    - photos: Category name (e.g., 'Cereals')
+    - photos: Category name (e.g., 'Cereals') - kept for backward compatibility
     - timestamp: ISO format timestamp
+    - shelf_id: Shelf identifier (e.g., 'SHELF_SN_A1') - optional, recommended for new uploads
 
     Store is determined from authenticated user's token.
     Processes image immediately and returns complete results.
@@ -175,6 +284,7 @@ async def upload_image(
     print(f"🔵 UPLOAD REQUEST RECEIVED:")
     print(f"  - File: {file.filename if file else 'NONE'}, Type: {file.content_type if file else 'NONE'}")
     print(f"  - Photos (category): {photos}")
+    print(f"  - Shelf ID: {shelf_id}")
     print(f"  - Timestamp: {timestamp}")
     print(f"  - User: {current_user.email}, Store IDs: {current_user.store_ids}")
 
@@ -232,7 +342,7 @@ async def upload_image(
         # Step 1: CV Detection
         print(f"🔍 Step 1: CV Detection")
         try:
-            cv_service_url = os.getenv('CV_SERVICE_URL', 'http://localhost:8001')
+            cv_service_url = os.getenv('CV_SERVICE_URL', 'http://localhost:8002')
             async with httpx.AsyncClient(timeout=180.0) as client:
                 cv_payload = {
                     "scan_id": scan_id,
@@ -351,7 +461,9 @@ async def upload_image(
                     # Filter slots to only include those with bbox (position data)
                     valid_slots = [slot for slot in slots if 'bbox' in slot]
 
-                    if not valid_slots:
+                    # ALWAYS use CV service planogram checker (disable legacy SKU-based counting)
+                    # The CV service provides accurate position-based violations
+                    if False:  # Disabled: not valid_slots
                         print(f"⚠️  No valid slots with position data found in planogram")
                         print(f"🔄 Using fallback: SKU-based matching (counts detected vs expected SKUs)")
 
@@ -698,8 +810,8 @@ async def upload_image(
                 INSERT INTO scans (
                     scan_id, store_id, aisle, category, timestamp,
                     image_url, thumbnail_url, quality_status, quality_metrics,
-                    quality_hints, total_detections, total_violations, processing_status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    quality_hints, total_detections, total_violations, processing_status, shelf_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """
             db.execute_query(scan_insert_query, (
                 scan_id,
@@ -714,7 +826,8 @@ async def upload_image(
                 json.dumps(hints_list),
                 len(detections),
                 len(final_violations),
-                'COMPLETED'
+                'COMPLETED',
+                shelf_id  # Include shelf_id in scan record
             ))
             print(f"✅ Scan saved to database")
 
@@ -732,6 +845,16 @@ async def upload_image(
                         bbox_db = [x1, y1, x2, y2]
                     else:
                         bbox_db = [None, None, None, None]
+
+                    # Calculate slot_id using spatial matching (if planogram slots available)
+                    slot_id = None
+                    if bbox and bbox[0] is not None and slots:
+                        # Use spatial matching with planogram slot boundaries
+                        slot_id = calculate_slot_id_spatial(bbox, slots)
+
+                    # Fallback to sequential slot_N format if spatial matching fails
+                    if not slot_id:
+                        slot_id = f"slot_{idx+1}"
 
                     detection_insert_query = """
                         INSERT INTO detections (
@@ -752,7 +875,7 @@ async def upload_image(
                         bbox_db[1],
                         bbox_db[2],
                         bbox_db[3],
-                        f"slot_{idx+1}",
+                        slot_id,
                         depth_count
                     ))
                 except Exception as det_err:
@@ -760,7 +883,10 @@ async def upload_image(
 
             print(f"✅ Saved {len(detections)} detections to database")
 
-            # Save violations
+            # Save violations with deduplication logic
+            open_violation_count = 0
+            duplicate_violation_count = 0
+
             for idx, violation in enumerate(final_violations):
                 try:
                     violation_id = f"{scan_id}_V{idx+1:03d}"
@@ -795,11 +921,51 @@ async def upload_image(
                         product_name = violation.details.get('product_name', product_name)
                         brand = violation.details.get('brand', brand)
 
+                    # DEDUPLICATION LOGIC
+                    # Check if this violation already exists as an open violation within last 24 hours
+                    dedup_check_query = """
+                        SELECT v.violation_id, v.created_at
+                        FROM violations v
+                        JOIN scans s ON v.scan_id = s.scan_id
+                        WHERE s.store_id = ?
+                        AND (s.shelf_id = ? OR ? IS NULL)
+                        AND v.sku_id = ?
+                        AND v.slot_id = ?
+                        AND v.violation_type = ?
+                        AND v.status = 'OPEN'
+                        AND v.created_at >= datetime('now', '-24 hours')
+                        ORDER BY v.created_at DESC
+                        LIMIT 1
+                    """
+                    existing_violation = db.fetch_one(dedup_check_query, (
+                        store_id,
+                        shelf_id,
+                        shelf_id,
+                        violation.sku,
+                        slot_id,
+                        violation.type
+                    ))
+
+                    # Determine status and parent violation
+                    violation_status = 'OPEN'
+                    parent_violation_id = None
+
+                    if existing_violation:
+                        # This is a duplicate - same violation detected in recent scan
+                        violation_status = 'DUPLICATE'
+                        parent_violation_id = existing_violation['violation_id']
+                        duplicate_violation_count += 1
+                        print(f"🔄 Duplicate violation detected: {violation.type} for SKU {violation.sku} (parent: {parent_violation_id})")
+                    else:
+                        # This is a new open violation
+                        open_violation_count += 1
+
                     violation_insert_query = """
                         INSERT INTO violations (
                             violation_id, scan_id, violation_type, sku_id,
-                            slot_id, severity, product_name, brand, details
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            slot_id, severity, product_name, brand, details,
+                            status, parent_violation_id
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """
                     db.execute_query(violation_insert_query, (
                         violation_id,
@@ -810,12 +976,23 @@ async def upload_image(
                         severity,
                         product_name,
                         brand,
-                        json.dumps(violation.details) if isinstance(violation.details, dict) else str(violation.details)
+                        json.dumps(violation.details) if isinstance(violation.details, dict) else str(violation.details),
+                        violation_status,
+                        parent_violation_id
                     ))
                 except Exception as viol_err:
                     print(f"⚠️  Failed to save violation {idx+1}: {str(viol_err)}")
 
-            print(f"✅ Saved {len(final_violations)} violations to database")
+            print(f"✅ Saved {len(final_violations)} violations to database ({open_violation_count} new, {duplicate_violation_count} duplicates)")
+
+            # Update scan record with only OPEN violations count
+            update_scan_violations_query = """
+                UPDATE scans
+                SET total_violations = ?
+                WHERE scan_id = ?
+            """
+            db.execute_query(update_scan_violations_query, (open_violation_count, scan_id))
+            print(f"📊 Updated scan total_violations to {open_violation_count} (excluding {duplicate_violation_count} duplicates)")
 
             # Save recommendations
             for idx, recommendation in enumerate(recommendations):
@@ -981,44 +1158,106 @@ async def check_quality(file: UploadFile = File(...)):
     Check image quality in real-time without saving.
     Returns quality metrics for camera preview feedback.
     """
+    print(f"🔍 [QUALITY CHECK] Received request, file: {file.filename}, content_type: {file.content_type}")
     try:
         # Save uploaded file temporarily
         with tempfile.NamedTemporaryFile(delete=False, suffix='.jpg') as temp_file:
             content = await file.read()
+            print(f"🔍 [QUALITY CHECK] Read {len(content)} bytes from uploaded file")
             temp_file.write(content)
             temp_path = temp_file.name
+            print(f"🔍 [QUALITY CHECK] Saved to temp file: {temp_path}")
 
         try:
             # Forward to CV service quality check
             # Use environment variable or fallback to 127.0.0.1 for local development
             cv_service_url = os.getenv('CV_SERVICE_URL', 'http://127.0.0.1:8002')
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            print(f"🔍 [QUALITY CHECK] CV service URL: {cv_service_url}")
+
+            # Create client with explicit settings to avoid DNS issues
+            limits = httpx.Limits(max_keepalive_connections=5, max_connections=10)
+            async with httpx.AsyncClient(
+                timeout=10.0,
+                limits=limits,
+                http2=False  # Disable HTTP/2
+            ) as client:
                 with open(temp_path, 'rb') as f:
                     files = {'file': ('image.jpg', f, 'image/jpeg')}
+                    print(f"🔍 [QUALITY CHECK] Posting to: {cv_service_url}/quality")
                     response = await client.post(
                         f'{cv_service_url}/quality',
                         files=files
                     )
+                    print(f"🔍 [QUALITY CHECK] Response status: {response.status_code}")
+                    print(f"🔍 [QUALITY CHECK] Response body: {response.text[:500]}")
                     response.raise_for_status()
-                    return response.json()
+                    result = response.json()
+                    print(f"🔍 [QUALITY CHECK] Success! Returning result: {result}")
+                    return result
         finally:
             # Clean up temp file
+            print(f"🔍 [QUALITY CHECK] Cleaning up temp file: {temp_path}")
             os.unlink(temp_path)
 
-    except httpx.TimeoutException:
+    except (httpx.TimeoutException, httpx.ConnectError, httpx.ConnectTimeout) as e:
+        print(f"❌ [QUALITY CHECK] Connection/timeout error: {str(e)}")
+        # CV service is not running - return fallback response
         return {
-            "status": "unknown",
-            "message": "Quality check timeout",
-            "metrics": {
-                "blur": 0,
-                "brightness": 0,
-                "glare": 0,
-                "coverage": 0
+            "quality": {
+                "status": "fair",
+                "message": "Quality check unavailable",
+                "metrics": {
+                    "blur": 50,
+                    "brightness": 50,
+                    "glare": 0,
+                    "coverage": 85
+                },
+                "ok": True,
+                "issues": []
+            }
+        }
+    except httpx.HTTPError as e:
+        import traceback
+        print(f"❌ [QUALITY CHECK] HTTP error: {str(e)}")
+        if hasattr(e, 'response') and e.response is not None:
+            print(f"❌ [QUALITY CHECK] Response status: {e.response.status_code}")
+            print(f"❌ [QUALITY CHECK] Response body: {e.response.text[:500]}")
+        print(f"❌ [QUALITY CHECK] Traceback:\n{traceback.format_exc()}")
+        # Return fallback response instead of raising error - allows capture to proceed
+        return {
+            "quality": {
+                "status": "fair",
+                "message": "Quality check unavailable",
+                "metrics": {
+                    "blur": 50,
+                    "brightness": 50,
+                    "glare": 0,
+                    "coverage": 85
+                },
+                "ok": True,
+                "issues": []
             }
         }
     except Exception as e:
-        print(f"Quality check error: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Quality check failed: {str(e)}")
+        import traceback
+        print(f"❌ [QUALITY CHECK] Unexpected error: {str(e)}")
+        print(f"❌ [QUALITY CHECK] Error type: {type(e).__name__}")
+        print(f"❌ [QUALITY CHECK] Traceback:\n{traceback.format_exc()}")
+        # Return fallback response instead of raising error - allows capture to proceed
+        return {
+            "quality": {
+                "status": "fair",
+                "message": "Quality check unavailable",
+                "metrics": {
+                    "blur": 50,
+                    "brightness": 50,
+                    "glare": 0,
+                    "coverage": 85
+                },
+                "ok": True,
+                "issues": []
+            }
+        }
 
 @app.get("/api/v1/analytics")
 async def get_analytics():

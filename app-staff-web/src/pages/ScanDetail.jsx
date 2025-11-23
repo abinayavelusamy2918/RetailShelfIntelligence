@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { format } from 'date-fns';
 import { scansAPI } from '../services/api';
@@ -17,17 +17,7 @@ export default function ScanDetail() {
   const [imageLoaded, setImageLoaded] = useState(false);
   const [expandedViolations, setExpandedViolations] = useState({});
 
-  useEffect(() => {
-    fetchScanDetail();
-  }, [scanId]);
-
-  useEffect(() => {
-    if (scan && imageLoaded) {
-      drawBoundingBoxes();
-    }
-  }, [scan, imageLoaded]);
-
-  const fetchScanDetail = async () => {
+  const fetchScanDetail = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
@@ -47,9 +37,13 @@ export default function ScanDetail() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [scanId]);
 
-  const drawBoundingBoxes = () => {
+  useEffect(() => {
+    fetchScanDetail();
+  }, [fetchScanDetail]);
+
+  const drawBoundingBoxes = useCallback(() => {
     const canvas = canvasRef.current;
     const image = imageRef.current;
 
@@ -95,9 +89,15 @@ export default function ScanDetail() {
       ctx.fillStyle = 'white';
       ctx.fillText(labelText, x * canvas.width + 6, y * canvas.height - 6);
     });
-  };
+  }, [scan]);
 
-  const getQualityGuidance = (quality) => {
+  useEffect(() => {
+    if (scan && imageLoaded) {
+      drawBoundingBoxes();
+    }
+  }, [scan, imageLoaded, drawBoundingBoxes]);
+
+  const getQualityGuidance = useCallback((quality) => {
     if (quality?.ok) return null;
 
     const guidance = [];
@@ -136,9 +136,9 @@ export default function ScanDetail() {
     }
 
     return guidance;
-  };
+  }, []);
 
-  const getViolationsByType = () => {
+  const getViolationsByType = useCallback(() => {
     if (!scan?.violations) return {};
 
     const grouped = {};
@@ -152,9 +152,9 @@ export default function ScanDetail() {
     });
 
     return grouped;
-  };
+  }, [scan]);
 
-  const getViolationIcon = (type) => {
+  const getViolationIcon = useCallback((type) => {
     const icons = {
       missing: '•',
       missing_product: '•',
@@ -168,9 +168,9 @@ export default function ScanDetail() {
       duplicate: '•',
     };
     return icons[type] || '•';
-  };
+  }, []);
 
-  const getViolationTitle = (type) => {
+  const getViolationTitle = useCallback((type) => {
     const titles = {
       missing: 'Missing Products',
       missing_product: 'Missing Products',
@@ -184,16 +184,16 @@ export default function ScanDetail() {
       duplicate: 'Duplicates',
     };
     return titles[type] || type;
-  };
+  }, []);
 
-  const getSeverityBadge = (severity) => {
+  const getSeverityBadge = useCallback((severity) => {
     const badges = {
       high: 'badge-danger',
       medium: 'badge-warning',
       low: 'badge-info',
     };
     return badges[severity] || 'badge-secondary';
-  };
+  }, []);
 
   if (loading) {
     return (
@@ -290,7 +290,7 @@ export default function ScanDetail() {
           {scan.detections && scan.detections.length > 0 && (
             <div className="card">
               <h3 className="sidebar-title">Detected Products ({scan.detections.length})</h3>
-              <div style={{fontSize: '13px', color: '#6b7280', marginBottom: '12px'}}>
+              <div style={{fontSize: '13px', color: 'rgba(255, 255, 255, 0.7)', marginBottom: '12px'}}>
                 Products identified by VLM in this scan:
               </div>
               <div className="detections-list" style={{display: 'grid', gap: '8px'}}>
@@ -300,13 +300,13 @@ export default function ScanDetail() {
                     className="detection-item"
                     style={{
                       padding: '10px 12px',
-                      backgroundColor: '#f9fafb',
+                      background: 'rgba(255, 255, 255, 0.05)',
                       borderRadius: '6px',
                       borderLeft: `3px solid ${det.conf > 0.8 ? '#10b981' : det.conf > 0.6 ? '#f59e0b' : '#ef4444'}`
                     }}
                   >
                     <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'start', marginBottom: '4px'}}>
-                      <div style={{fontSize: '13px', fontWeight: '600', color: '#111827', flex: 1}}>
+                      <div style={{fontSize: '13px', fontWeight: '600', color: 'white', flex: 1}}>
                         {det.label || 'Unknown Product'}
                       </div>
                       <span
@@ -321,11 +321,11 @@ export default function ScanDetail() {
                         {(det.conf * 100).toFixed(0)}%
                       </span>
                     </div>
-                    <div style={{fontSize: '12px', color: '#6b7280'}}>
-                      SKU: <code style={{fontSize: '11px', padding: '2px 4px', backgroundColor: '#e5e7eb', borderRadius: '3px'}}>{det.sku}</code>
+                    <div style={{fontSize: '12px', color: 'rgba(255, 255, 255, 0.7)'}}>
+                      SKU: <code style={{fontSize: '11px', padding: '2px 4px', backgroundColor: 'rgba(255, 255, 255, 0.15)', color: 'rgba(255, 255, 255, 0.95)', borderRadius: '3px'}}>{det.sku}</code>
                     </div>
                     {det.bbox && (
-                      <div style={{fontSize: '11px', color: '#9ca3af', marginTop: '4px'}}>
+                      <div style={{fontSize: '11px', color: 'rgba(255, 255, 255, 0.6)', marginTop: '4px'}}>
                         Position: [{det.bbox.map(v => v.toFixed(2)).join(', ')}]
                       </div>
                     )}
@@ -534,7 +534,7 @@ export default function ScanDetail() {
                 })}
               </div>
             ) : (
-              <div style={{padding: '16px', textAlign: 'center', color: '#6b7280', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px'}}>
+              <div style={{padding: '16px', textAlign: 'center', color: 'rgba(255, 255, 255, 0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px'}}>
                 <Check size={16} />
                 No violations found - Shelf is compliant with planogram
               </div>
@@ -550,36 +550,36 @@ export default function ScanDetail() {
                   <div key={i} className="recommendation-item" style={{
                     padding: '12px',
                     marginBottom: '8px',
-                    backgroundColor: '#f9fafb',
+                    background: 'rgba(255, 255, 255, 0.05)',
                     borderRadius: '6px',
-                    borderLeft: '3px solid #3b82f6'
+                    borderLeft: '3px solid var(--primary)'
                   }}>
                     <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'start', marginBottom: '6px'}}>
                       <span className={`badge ${rec.priority === 'high' ? 'badge-danger' : rec.priority === 'medium' ? 'badge-warning' : 'badge-info'}`}>
                         {rec.priority?.toUpperCase() || 'MEDIUM'}
                       </span>
-                      <span style={{fontSize: '12px', color: '#6b7280', textTransform: 'uppercase', fontWeight: '600'}}>
+                      <span style={{fontSize: '12px', color: 'rgba(255, 255, 255, 0.7)', textTransform: 'uppercase', fontWeight: '600'}}>
                         {rec.type}
                       </span>
                     </div>
                     {rec.product_name && (
-                      <div style={{fontSize: '13px', fontWeight: '600', marginBottom: '4px', color: '#111827'}}>
+                      <div style={{fontSize: '13px', fontWeight: '600', marginBottom: '4px', color: 'white'}}>
                         {rec.product_name}
                       </div>
                     )}
                     {rec.sku_id && (
-                      <div style={{fontSize: '12px', marginBottom: '6px', color: '#6b7280'}}>
-                        SKU: <code style={{fontSize: '11px'}}>{rec.sku_id}</code>
+                      <div style={{fontSize: '12px', marginBottom: '6px', color: 'rgba(255, 255, 255, 0.7)'}}>
+                        SKU: <code style={{fontSize: '11px', backgroundColor: 'rgba(255, 255, 255, 0.15)', color: 'rgba(255, 255, 255, 0.95)', padding: '2px 4px', borderRadius: '3px'}}>{rec.sku_id}</code>
                       </div>
                     )}
-                    <div style={{fontSize: '13px', color: '#374151', lineHeight: '1.4'}}>
+                    <div style={{fontSize: '13px', color: 'rgba(255, 255, 255, 0.85)', lineHeight: '1.4'}}>
                       {typeof rec.action === 'string' ? rec.action : JSON.stringify(rec.action)}
                     </div>
                   </div>
                 ))}
               </div>
             ) : (
-              <div style={{padding: '16px', textAlign: 'center', color: '#6b7280', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px'}}>
+              <div style={{padding: '16px', textAlign: 'center', color: 'rgba(255, 255, 255, 0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px'}}>
                 <Check size={16} />
                 No recommendations - All products are correctly placed
               </div>

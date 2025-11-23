@@ -14,6 +14,7 @@ export interface QueuedUpload {
   error?: string;
   createdAt: number;
   scanId?: string;
+  shelfId?: string;  // NEW: Shelf ID for scan
 }
 
 const QUEUE_KEY = '@upload_queue';
@@ -32,7 +33,8 @@ class UploadQueueManager {
     imageUri: string,
     photos: string,
     timestamp: string,
-    priority: 'high' | 'normal' | 'low' = 'normal'
+    priority: 'high' | 'normal' | 'low' = 'normal',
+    shelfId?: string
   ): Promise<string> {
     const upload: QueuedUpload = {
       id: `upload_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
@@ -44,6 +46,7 @@ class UploadQueueManager {
       retryCount: 0,
       progress: 0,
       createdAt: Date.now(),
+      ...(shelfId && { shelfId }),
     };
 
     const queue = await this.getQueue();
@@ -197,13 +200,14 @@ class UploadQueueManager {
       progress: 0,
     });
 
-    console.log(`[UPLOAD] Starting upload: ${upload.id}`);
+    console.log(`[UPLOAD] Starting upload: ${upload.id}, shelf: ${upload.shelfId || 'none'}`);
 
     try {
       const result = await ApiService.uploadImage(
         upload.imageUri,
         upload.photos,
-        upload.timestamp
+        upload.timestamp,
+        upload.shelfId
       );
 
       if (result.success) {

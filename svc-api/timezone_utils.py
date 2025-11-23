@@ -8,8 +8,12 @@ from zoneinfo import ZoneInfo
 SGT = ZoneInfo("Asia/Singapore")
 
 def now_sgt():
-    """Get current datetime in Singapore timezone"""
+    """Get current datetime in Singapore timezone (timezone-aware)"""
     return datetime.now(SGT)
+
+def now_sgt_naive():
+    """Get current datetime in Singapore timezone as naive datetime (for JWT)"""
+    return datetime.now(SGT).replace(tzinfo=None)
 
 def now_sgt_iso():
     """Get current datetime in Singapore timezone as ISO string"""

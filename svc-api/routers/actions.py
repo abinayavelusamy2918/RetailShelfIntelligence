@@ -469,18 +469,25 @@ async def get_compliance_metrics(
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
 
-        # Get overall compliance metrics
+        # Get overall compliance metrics (SCAN-LEVEL: % of scans with all actions resolved)
+        # This matches the dashboard KPI calculation
         query = f"""
             SELECT
                 COUNT(DISTINCT s.scan_id) as total_scans,
                 SUM(s.total_violations) as total_violations,
                 SUM(s.total_detections) as total_detections,
-                COUNT(DISTINCT CASE WHEN s.total_violations = 0 THEN s.scan_id END) as compliant_scans,
-                COUNT(DISTINCT CASE WHEN s.total_violations > 0 THEN s.scan_id END) as non_compliant_scans,
-                AVG(CASE WHEN s.total_detections > 0
-                    THEN (s.total_detections - s.total_violations) * 100.0 / s.total_detections
-                    ELSE 100.0
-                END) as compliance_score
+                COUNT(DISTINCT CASE
+                    WHEN (SELECT COUNT(*) FROM actions a
+                          WHERE a.scan_id = s.scan_id
+                          AND a.status IN ('OPEN', 'IN_PROGRESS')) = 0
+                    THEN s.scan_id
+                END) as compliant_scans,
+                COUNT(DISTINCT CASE
+                    WHEN (SELECT COUNT(*) FROM actions a
+                          WHERE a.scan_id = s.scan_id
+                          AND a.status IN ('OPEN', 'IN_PROGRESS')) > 0
+                    THEN s.scan_id
+                END) as non_compliant_scans
             FROM scans s
             WHERE 1=1 {where_str}
         """
@@ -491,9 +498,41 @@ async def get_compliance_metrics(
             'total_violations': 0,
             'total_detections': 0,
             'compliant_scans': 0,
-            'non_compliant_scans': 0,
-            'compliance_score': 100.0
+            'non_compliant_scans': 0
         }
+
+        # Calculate scan-level compliance score
+        total_scans = result['total_scans'] or 0
+        compliant_scans = result['compliant_scans'] or 0
+        compliance_score = round((compliant_scans / total_scans * 100) if total_scans > 0 else 0, 1)
+
+        # Get restock compliance (RESTOCK action type)
+        restock_query = f"""
+            SELECT
+                COUNT(*) as total_restock,
+                SUM(CASE WHEN a.status = 'DONE' THEN 1 ELSE 0 END) as completed_restock
+            FROM actions a
+            INNER JOIN scans s ON a.scan_id = s.scan_id
+            WHERE a.action_type = 'RESTOCK' {where_str}
+        """
+        restock_result = db.execute_one(restock_query, tuple(params) if params else None)
+        total_restock = restock_result['total_restock'] or 0
+        completed_restock = restock_result['completed_restock'] or 0
+        restock_compliance = round((completed_restock / total_restock * 100) if total_restock > 0 else 0, 1)
+
+        # Get planogram compliance (MOVE, REPOSITION, REMOVE_OR_RELOCATE, ADD_FACINGS)
+        planogram_query = f"""
+            SELECT
+                COUNT(*) as total_planogram,
+                SUM(CASE WHEN a.status = 'DONE' THEN 1 ELSE 0 END) as completed_planogram
+            FROM actions a
+            INNER JOIN scans s ON a.scan_id = s.scan_id
+            WHERE a.action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') {where_str}
+        """
+        planogram_result = db.execute_one(planogram_query, tuple(params) if params else None)
+        total_planogram = planogram_result['total_planogram'] or 0
+        completed_planogram = planogram_result['completed_planogram'] or 0
+        planogram_compliance = round((completed_planogram / total_planogram * 100) if total_planogram > 0 else 0, 1)
 
         # Get violation breakdown by type
         violation_query = f"""
@@ -511,11 +550,13 @@ async def get_compliance_metrics(
         violations_by_type = db.execute_query(violation_query, tuple(params) if params else None)
 
         return {
-            "compliance_score": round(result['compliance_score'] or 100.0, 2),
-            "total_scans": result['total_scans'] or 0,
+            "compliance_score": compliance_score,
+            "restock_compliance": restock_compliance,
+            "planogram_compliance": planogram_compliance,
+            "total_scans": total_scans,
             "total_violations": result['total_violations'] or 0,
             "total_detections": result['total_detections'] or 0,
-            "compliant_scans": result['compliant_scans'] or 0,
+            "compliant_scans": compliant_scans,
             "non_compliant_scans": result['non_compliant_scans'] or 0,
             "violations_by_type": violations_by_type
         }

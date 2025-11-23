@@ -108,6 +108,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       } else {
         const errorText = await response.text();
         console.error('[STORE CONTEXT] Failed to fetch stores:', response.status, errorText);
+
+        // If token expired, clear auth data to force re-login
+        if (response.status === 401) {
+          console.log('[STORE CONTEXT] Token expired, clearing auth data');
+          await Promise.all([
+            AsyncStorage.removeItem(AUTH_KEYS.ACCESS_TOKEN),
+            AsyncStorage.removeItem(AUTH_KEYS.REFRESH_TOKEN),
+            AsyncStorage.removeItem(AUTH_KEYS.USER_DATA),
+          ]);
+          setAccessToken(null);
+          setRefreshToken(null);
+          setUser(null);
+          setSelectedStore(null);
+        }
       }
     } catch (error) {
       console.error('[STORE CONTEXT] Error loading user stores:', error);

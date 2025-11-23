@@ -70,8 +70,8 @@ function CameraScreen({ navigation }: CameraScreenProps) {
   const cameraRef = useRef<CameraView>(null);
   const { storeId } = useStore();
   const pulseAnim = useRef(new Animated.Value(1)).current;
-  const [categories, setCategories] = useState<string[]>([]);
-  const [selectedCategory, setSelectedCategory] = useState<string>('Cereals'); // Default to Cereals
+  const [shelves, setShelves] = useState<any[]>([]);
+  const [selectedShelf, setSelectedShelf] = useState<any | null>(null);
 
   useEffect(() => {
     // Start upload queue auto-sync
@@ -82,29 +82,30 @@ function CameraScreen({ navigation }: CameraScreenProps) {
     };
   }, []);
 
-  // Fetch categories for the store
+  // Fetch shelves for the store
   useEffect(() => {
-    const fetchCategories = async () => {
+    const fetchShelves = async () => {
       if (!storeId) {
-        console.log('[CAMERA] No storeId, skipping category fetch');
+        console.log('[CAMERA] No storeId, skipping shelf fetch');
         return;
       }
 
       try {
-        console.log(`[CAMERA] Fetching categories for store: ${storeId}`);
-        const cats = await ApiService.getCategories(storeId);
-        console.log(`[SUCCESS] Received categories:`, cats);
-        setCategories(cats);
-        if (cats.length > 0) {
-          setSelectedCategory(cats[0]); // Set first category as default
-          console.log(`[SUCCESS] Selected default category: ${cats[0]}`);
+        console.log(`[CAMERA] Fetching shelves for store: ${storeId}`);
+        const response = await ApiService.getShelves(storeId);
+        console.log(`[SUCCESS] Received shelves:`, response);
+        const shelfList = response.shelves || [];
+        setShelves(shelfList);
+        if (shelfList.length > 0) {
+          setSelectedShelf(shelfList[0]); // Set first shelf as default
+          console.log(`[SUCCESS] Selected default shelf: ${shelfList[0].shelf_id}`);
         }
       } catch (error) {
-        console.error('[ERROR] Failed to fetch categories:', error);
+        console.error('[ERROR] Failed to fetch shelves:', error);
       }
     };
 
-    fetchCategories();
+    fetchShelves();
   }, [storeId]);
 
   // Check quality when entering preview mode
@@ -296,7 +297,19 @@ function CameraScreen({ navigation }: CameraScreenProps) {
 
           if (!isActive) return;
 
-          if (result.success && result.quality) {
+          // If API call fails, use fallback quality check (allow capture)
+          if (!result.success) {
+            console.log('[QUALITY CHECK] API failed, using fallback - allowing capture');
+            setQualityResult({
+              metrics: { blur: 0, brightness: 0, glare: 0, coverage: 0 },
+              status: 'fair',
+              message: 'Quality check unavailable - you can still capture',
+              color: '#FF9800',
+            });
+            return;
+          }
+
+          if (result.quality) {
             let brightness, blur, glare, status, message, color, apiThresholds;
 
             // Check if API returns the new format (with metrics object)
@@ -603,15 +616,9 @@ function CameraScreen({ navigation }: CameraScreenProps) {
             setCapturedImage(selectedUri);
           }
         } else {
-          // Quality check failed - allow user to decide
-          Alert.alert(
-            'Quality Check Failed',
-            'Unable to analyze image quality. Do you want to use this image anyway?',
-            [
-              { text: 'Cancel', style: 'cancel' },
-              { text: 'Use Anyway', onPress: () => setCapturedImage(selectedUri) }
-            ]
-          );
+          // Quality check failed - allow capture without showing error
+          console.log('[QUALITY CHECK] API failed for library image, allowing anyway');
+          setCapturedImage(selectedUri);
         }
       }
     } catch (error) {
@@ -623,9 +630,8 @@ function CameraScreen({ navigation }: CameraScreenProps) {
   const uploadImage = () => {
     if (!capturedImage || !storeId) return;
 
-    // Use local timezone instead of UTC - format as ISO but without converting to UTC
-    const now = new Date();
-    const timestamp = new Date(now.getTime() - (now.getTimezoneOffset() * 60000)).toISOString();
+    // Use standard UTC ISO format for server storage
+    const timestamp = new Date().toISOString();
     const imageUriToUpload = capturedImage; // Capture the value before clearing
 
     // CRITICAL: Clear preview IMMEDIATELY - this must be synchronous
@@ -642,16 +648,18 @@ function CameraScreen({ navigation }: CameraScreenProps) {
     );
 
     // Queue upload in background (completely non-blocking)
-    const categoryToSave = selectedCategory || 'Cereals';
-    console.log(`[CAMERA] Uploading image with category: ${categoryToSave}`);
+    const categoryToSave = selectedShelf?.category || 'Cereals';
+    const shelfIdToSave = selectedShelf?.shelf_id || null;
+    console.log(`[CAMERA] Uploading image with shelf: ${shelfIdToSave}, category: ${categoryToSave}`);
 
     UploadQueue.addToQueue(
       imageUriToUpload,
       categoryToSave,
       timestamp,
-      'normal' // priority
+      'normal', // priority
+      shelfIdToSave  // Pass shelf_id to upload queue
     ).then((uploadId) => {
-      console.log(`[SUCCESS] Image queued successfully with ID: ${uploadId}, category: ${categoryToSave}`);
+      console.log(`[SUCCESS] Image queued successfully with ID: ${uploadId}, shelf: ${shelfIdToSave}`);
       // NOTE: We no longer add to old history system - UploadQueue is the single source of truth
     }).catch((error) => {
       console.error('Queue error:', error);
@@ -694,6 +702,16 @@ function CameraScreen({ navigation }: CameraScreenProps) {
         <View style={styles.previewOverlay}>
           <View style={styles.infoContainer}>
             <Text style={styles.infoText}>Store: {storeId}</Text>
+            {selectedShelf && (
+              <>
+                <Text style={styles.infoText}>
+                  Shelf: {selectedShelf.category} - Aisle {selectedShelf.aisle}
+                </Text>
+                <Text style={styles.infoTextSmall}>
+                  ID: {selectedShelf.shelf_id}
+                </Text>
+              </>
+            )}
             <Text style={styles.infoText}>Source: Camera</Text>
             <Text style={styles.infoText}>{format(new Date(), 'PPpp')}</Text>
           </View>
@@ -832,41 +850,65 @@ function CameraScreen({ navigation }: CameraScreenProps) {
           </Text>
         </View>
 
-        {/* Category Selector - Top Right */}
-        {categories.length > 0 && (
+        {/* Shelf Selector - Top Right */}
+        {shelves.length > 0 && selectedShelf && (
           <View style={styles.categoryContainerRight}>
             <View style={styles.categoryButton}>
-              <Text style={styles.categoryButtonValue}>{selectedCategory}</Text>
-              {categories.length > 1 && <Text style={styles.categoryButtonArrow}>▼</Text>}
+              <Text style={styles.categoryButtonValue}>
+                {selectedShelf.category} - {selectedShelf.aisle}
+              </Text>
+              {shelves.length > 1 && <Text style={styles.categoryButtonArrow}>▼</Text>}
             </View>
             <Picker
-              selectedValue={selectedCategory}
-              onValueChange={(value) => {
-                console.log(`[CAMERA] Category selected: ${value}`);
-                setSelectedCategory(value);
+              selectedValue={selectedShelf.shelf_id}
+              onValueChange={(shelfId) => {
+                const shelf = shelves.find(s => s.shelf_id === shelfId);
+                if (shelf) {
+                  console.log(`[CAMERA] Shelf selected: ${shelf.shelf_id} (${shelf.category} - ${shelf.aisle})`);
+                  setSelectedShelf(shelf);
+                }
               }}
               style={styles.categoryPickerOverlay}
               itemStyle={styles.categoryPickerItem}
             >
-              {categories.map((category) => (
-                <Picker.Item key={category} label={category} value={category} />
+              {shelves.map((shelf) => (
+                <Picker.Item
+                  key={shelf.shelf_id}
+                  label={`${shelf.category} - ${shelf.aisle}`}
+                  value={shelf.shelf_id}
+                />
               ))}
             </Picker>
           </View>
         )}
       </View>
 
-      {/* Consolidated Quality Metrics Panel */}
+      {/* Shelf Information Display - Below Top Bar */}
+      {selectedShelf && (
+        <View style={styles.shelfInfoContainer}>
+          <View style={styles.shelfInfoBadge}>
+            <Text style={styles.shelfInfoLabel}>SCANNING:</Text>
+            <Text style={styles.shelfInfoText}>
+              {selectedShelf.category} - Aisle {selectedShelf.aisle}
+            </Text>
+            <Text style={styles.shelfInfoId}>
+              ({selectedShelf.shelf_id})
+            </Text>
+          </View>
+        </View>
+      )}
+
+      {/* Consolidated Quality Metrics Panel - Below Shelf Info */}
       <View style={{
         position: 'absolute',
-        top: 120,
+        top: 180,
         left: 20,
         right: 20,
         backgroundColor: 'rgba(0, 0, 0, 0.85)',
         padding: 15,
         borderRadius: 8,
-        zIndex: 9999,
-        elevation: 9999,
+        zIndex: 9998,
+        elevation: 9998,
         borderWidth: 1,
         borderColor: 'rgba(255, 255, 255, 0.2)',
       }}>
@@ -1008,7 +1050,7 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   button: {
-    backgroundColor: '#007AFF',
+    backgroundColor: '#e11d48',
     paddingHorizontal: 30,
     paddingVertical: 15,
     borderRadius: 10,
@@ -1223,6 +1265,12 @@ const styles = StyleSheet.create({
     fontSize: 16,
     marginBottom: 5,
   },
+  infoTextSmall: {
+    color: '#9CA3AF',
+    fontSize: 14,
+    marginBottom: 5,
+    fontStyle: 'italic',
+  },
   previewButtons: {
     flexDirection: 'row',
     justifyContent: 'space-around',
@@ -1274,7 +1322,7 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   modalButton: {
-    backgroundColor: '#007AFF',
+    backgroundColor: '#e11d48',
     padding: 15,
     borderRadius: 10,
     alignItems: 'center',
@@ -1382,6 +1430,47 @@ const styles = StyleSheet.create({
     textShadowColor: 'rgba(0, 0, 0, 0.75)',
     textShadowOffset: { width: 0, height: 2 },
     textShadowRadius: 4,
+  },
+  shelfInfoContainer: {
+    position: 'absolute',
+    top: 110,
+    left: 20,
+    right: 20,
+    alignItems: 'center',
+    zIndex: 90,
+    elevation: 90,
+  },
+  shelfInfoBadge: {
+    backgroundColor: 'rgba(0, 0, 0, 0.85)',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: '#4A90E2',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.5,
+    shadowRadius: 8,
+    elevation: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  shelfInfoLabel: {
+    color: '#4A90E2',
+    fontSize: 12,
+    fontWeight: 'bold',
+    letterSpacing: 1,
+  },
+  shelfInfoText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+  shelfInfoId: {
+    color: '#9CA3AF',
+    fontSize: 12,
+    fontWeight: '500',
   },
 });
 

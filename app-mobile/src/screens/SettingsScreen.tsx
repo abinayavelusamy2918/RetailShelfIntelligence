@@ -2,61 +2,29 @@ import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
-  TextInput,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
   Alert,
-  ActivityIndicator,
 } from 'react-native';
-import { useStore, Store } from '../context/StoreContext';
+import { LinearGradient } from 'expo-linear-gradient';
+import { useStore } from '../context/StoreContext';
 import { API_CONFIG } from '../config/api';
 import ApiService from '../services/api';
+import Colors from '../constants/colors';
 
 function SettingsScreen() {
-  const { storeId, setStoreId, logout, user, selectedStore, setSelectedStore } = useStore();
-  const [tempStoreId, setTempStoreId] = useState(storeId || '');
+  const { logout, user, selectedStore } = useStore();
   const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking');
-  const [stores, setStores] = useState<Store[]>([]);
-  const [loadingStores, setLoadingStores] = useState(false);
 
   useEffect(() => {
     checkApiStatus();
-    loadStores();
   }, []);
 
   const checkApiStatus = async () => {
     setApiStatus('checking');
     const isOnline = await ApiService.checkHealth();
     setApiStatus(isOnline ? 'online' : 'offline');
-  };
-
-  const loadStores = async () => {
-    try {
-      setLoadingStores(true);
-      const response = await ApiService.getStores();
-      const storeList = response.stores || [];
-      setStores(storeList);
-
-      // Auto-select first store if none selected
-      if (!selectedStore && storeList.length > 0) {
-        setSelectedStore(storeList[0]);
-      }
-    } catch (error) {
-      console.error('Failed to load stores:', error);
-    } finally {
-      setLoadingStores(false);
-    }
-  };
-
-  const handleSaveStoreId = async () => {
-    if (!tempStoreId.trim()) {
-      Alert.alert('Error', 'Please enter a valid Store ID');
-      return;
-    }
-
-    await setStoreId(tempStoreId.trim().toUpperCase());
-    Alert.alert('Success', 'Store ID saved successfully');
   };
 
   const handleLogout = () => {
@@ -98,69 +66,26 @@ function SettingsScreen() {
         </View>
       )}
 
-      {/* Store Selection */}
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Store Selection</Text>
-
-        {loadingStores ? (
-          <ActivityIndicator size="small" color="#007AFF" />
-        ) : (
-          <>
-            {stores.length > 0 ? (
-              <>
-                <Text style={styles.label}>Select Active Store:</Text>
-                {stores.map((store) => (
-                  <TouchableOpacity
-                    key={store.id}
-                    style={[
-                      styles.storeOption,
-                      selectedStore?.id === store.id && styles.storeOptionSelected,
-                    ]}
-                    onPress={() => setSelectedStore(store)}
-                  >
-                    <View>
-                      <Text style={styles.storeName}>{store.name}</Text>
-                      {store.location && (
-                        <Text style={styles.storeLocation}>{store.location}</Text>
-                      )}
-                    </View>
-                    {selectedStore?.id === store.id && (
-                      <Text style={styles.checkmark}>✓</Text>
-                    )}
-                  </TouchableOpacity>
-                ))}
-              </>
-            ) : (
-              <Text style={styles.noStoresText}>No stores available</Text>
-            )}
-          </>
-        )}
-      </View>
-
-      <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Legacy Store Configuration</Text>
-
-        <Text style={styles.label}>Store ID</Text>
-        <TextInput
-          style={styles.input}
-          value={tempStoreId}
-          onChangeText={setTempStoreId}
-          placeholder="e.g., SG001, NY042"
-          autoCapitalize="characters"
-          autoCorrect={false}
-        />
-
-        <TouchableOpacity style={styles.button} onPress={handleSaveStoreId}>
-          <Text style={styles.buttonText}>Save Store ID</Text>
-        </TouchableOpacity>
-
-        {storeId && (
-          <View style={styles.currentInfo}>
-            <Text style={styles.currentLabel}>Current Store: </Text>
-            <Text style={styles.currentValue}>{storeId}</Text>
+      {/* Current Store */}
+      {selectedStore && (
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Current Store</Text>
+          <View style={styles.infoRow}>
+            <Text style={styles.infoLabel}>Store:</Text>
+            <Text style={styles.infoValue}>{selectedStore.name}</Text>
           </View>
-        )}
-      </View>
+          {selectedStore.location && (
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>Location:</Text>
+              <Text style={styles.infoValue}>{selectedStore.location}</Text>
+            </View>
+          )}
+          <View style={styles.infoRow}>
+            <Text style={styles.infoLabel}>Store ID:</Text>
+            <Text style={styles.infoValue}>{selectedStore.id}</Text>
+          </View>
+        </View>
+      )}
 
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>API Configuration</Text>
@@ -189,8 +114,15 @@ function SettingsScreen() {
           </View>
         </View>
 
-        <TouchableOpacity style={styles.secondaryButton} onPress={checkApiStatus}>
-          <Text style={styles.secondaryButtonText}>Test Connection</Text>
+        <TouchableOpacity style={styles.secondaryButton} onPress={checkApiStatus} activeOpacity={0.8}>
+          <LinearGradient
+            colors={Colors.gradient.primary}
+            style={styles.secondaryButtonGradient}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+          >
+            <Text style={styles.secondaryButtonText}>Test Connection</Text>
+          </LinearGradient>
         </TouchableOpacity>
       </View>
 
@@ -214,8 +146,15 @@ function SettingsScreen() {
       </View>
 
       <View style={styles.section}>
-        <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
-          <Text style={styles.logoutButtonText}>Logout</Text>
+        <TouchableOpacity style={styles.logoutButton} onPress={handleLogout} activeOpacity={0.8}>
+          <LinearGradient
+            colors={Colors.gradient.primary}
+            style={styles.logoutButtonGradient}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+          >
+            <Text style={styles.logoutButtonText}>Logout</Text>
+          </LinearGradient>
         </TouchableOpacity>
       </View>
     </ScrollView>
@@ -253,7 +192,7 @@ const styles = StyleSheet.create({
     marginBottom: 15,
   },
   button: {
-    backgroundColor: '#007AFF',
+    backgroundColor: '#e11d48',
     padding: 15,
     borderRadius: 10,
     alignItems: 'center',
@@ -264,14 +203,22 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
   },
   secondaryButton: {
-    backgroundColor: '#f0f0f0',
-    padding: 15,
     borderRadius: 10,
-    alignItems: 'center',
+    overflow: 'hidden',
     marginTop: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  secondaryButtonGradient: {
+    padding: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   secondaryButtonText: {
-    color: '#007AFF',
+    color: '#fff',
     fontSize: 16,
     fontWeight: '600',
   },
@@ -336,10 +283,18 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   logoutButton: {
-    backgroundColor: '#FF3B30',
-    padding: 15,
     borderRadius: 10,
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  logoutButtonGradient: {
+    padding: 15,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   logoutButtonText: {
     color: '#fff',
@@ -358,8 +313,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
   },
   storeOptionSelected: {
-    borderColor: '#007AFF',
-    backgroundColor: '#f0f8ff',
+    borderColor: '#e11d48',
+    backgroundColor: '#ffe4e6',
   },
   storeName: {
     fontSize: 16,

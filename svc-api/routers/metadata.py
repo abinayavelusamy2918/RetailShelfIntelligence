@@ -287,6 +287,59 @@ async def get_store_categories(
     return categories
 
 
+@router.get("/store-shelves")
+async def get_store_shelves(
+    store_id: str = Query(..., description="Store ID to get shelves for"),
+    category: Optional[str] = Query(None, description="Filter by category (optional)"),
+    db: Database = Depends(get_db)
+):
+    """
+    Get all shelves for a specific store with their planogram information
+
+    Returns: List of shelves with format:
+    {
+        shelf_id: str,
+        category: str,
+        aisle: str,
+        rows: int,
+        columns: int,
+        planogram_id: str | null,
+        planogram_name: str | null
+    }
+    """
+    # Query to get shelves with their associated planograms for the store
+    query = """
+        SELECT
+            s.shelf_id,
+            s.category,
+            s.aisle,
+            s.rows,
+            s.columns,
+            p.planogram_id,
+            p.name as planogram_name
+        FROM shelves s
+        LEFT JOIN planograms p ON s.shelf_id = p.shelf_id
+        LEFT JOIN store_planogram_map spm
+            ON p.planogram_id = spm.planogram_id
+            AND spm.store_id = ?
+        WHERE 1=1
+    """
+    params = [store_id]
+
+    if category:
+        query += " AND s.category = ?"
+        params.append(category)
+
+    query += " ORDER BY s.category, s.aisle"
+
+    results = db.execute_query(query, tuple(params))
+
+    return {
+        "shelves": results,
+        "total": len(results)
+    }
+
+
 # ============================================================================
 # PRICING ENDPOINTS
 # ============================================================================

@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ActivityIndicator, Modal, TouchableOpacity, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, ActivityIndicator, Modal, TouchableOpacity, ScrollView, LogBox } from 'react-native';
 import { NavigationContainer, useNavigation } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { LinearGradient } from 'expo-linear-gradient';
 import { StoreProvider, useStore } from './src/context/StoreContext';
 import CameraScreen from './src/screens/CameraScreen';
 import HistoryScreen from './src/screens/HistoryScreen';
@@ -11,19 +12,38 @@ import LoginScreen from './src/screens/LoginScreen';
 import DashboardScreen from './src/screens/DashboardScreen';
 import MyActionsScreen from './src/screens/MyActionsScreen';
 import { setLogoutCallback } from './src/services/api';
+import Colors from './src/constants/colors';
+import Spacing from './src/constants/spacing';
+import Typography from './src/constants/typography';
+import { Shadows } from './src/constants/theme';
+
+// Disable error/warning overlays on the app screen
+// Errors and warnings will still be logged to the console
+LogBox.ignoreAllLogs(true);
 
 const Stack = createStackNavigator();
+
+// Helper function to convert role to display name
+function getRoleDisplayName(role: string): string {
+  const roleMap: { [key: string]: string } = {
+    'store_staff': 'Store Staff',
+    'store_manager': 'Store Manager',
+    'regional_manager': 'Regional Manager',
+    'brand_manager': 'Brand Manager',
+  };
+  return roleMap[role] || role;
+}
 
 function MenuModal({ visible, onClose }: any) {
   const navigation = useNavigation();
   const { user, selectedStore, logout } = useStore();
 
   const menuItems = [
-    { name: 'Dashboard', screen: 'Dashboard', icon: '■' },
-    { name: 'My Actions', screen: 'MyActions', icon: '✓' },
-    { name: 'Capture Shelf', screen: 'Camera', icon: '●' },
-    { name: 'Upload History', screen: 'History', icon: '▲' },
-    { name: 'Settings', screen: 'Settings', icon: '⚙' },
+    { name: 'Dashboard', screen: 'Dashboard' },
+    { name: 'My Actions', screen: 'MyActions' },
+    { name: 'Capture Shelf', screen: 'Camera' },
+    { name: 'Upload History', screen: 'History' },
+    { name: 'Settings', screen: 'Settings' },
   ];
 
   const handleNavigate = (screen: string) => {
@@ -50,13 +70,24 @@ function MenuModal({ visible, onClose }: any) {
       >
         <View style={styles.menuContainer} onStartShouldSetResponder={() => true}>
           {/* Header with User Info */}
-          <View style={styles.menuHeader}>
+          <LinearGradient
+            colors={Colors.gradient.banner}
+            style={styles.menuHeader}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+          >
             <View style={styles.avatarContainer}>
-              <Text style={styles.avatarText}>
-                {user?.name?.charAt(0).toUpperCase() || 'U'}
-              </Text>
+              <LinearGradient
+                colors={[Colors.primaryLight, Colors.primaryLighter]}
+                style={styles.avatarGradient}
+              >
+                <Text style={styles.avatarText}>
+                  {user?.name?.charAt(0).toUpperCase() || 'U'}
+                </Text>
+              </LinearGradient>
             </View>
             <Text style={styles.userName}>{user?.name || 'User'}</Text>
+            {user?.role && <Text style={styles.userRole}>{getRoleDisplayName(user.role)}</Text>}
             <Text style={styles.userEmail}>{user?.email || ''}</Text>
             {selectedStore && (
               <View style={styles.storeInfo}>
@@ -64,7 +95,7 @@ function MenuModal({ visible, onClose }: any) {
                 <Text style={styles.storeName}>{selectedStore.name}</Text>
               </View>
             )}
-          </View>
+          </LinearGradient>
 
           {/* Divider */}
           <View style={styles.divider} />
@@ -77,7 +108,6 @@ function MenuModal({ visible, onClose }: any) {
                 style={styles.menuItem}
                 onPress={() => handleNavigate(item.screen)}
               >
-                <Text style={styles.menuIcon}>{item.icon}</Text>
                 <Text style={styles.menuItemText}>{item.name}</Text>
               </TouchableOpacity>
             ))}
@@ -88,7 +118,6 @@ function MenuModal({ visible, onClose }: any) {
 
           {/* Logout Button */}
           <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
-            <Text style={styles.logoutIcon}>⎋</Text>
             <Text style={styles.logoutText}>Logout</Text>
           </TouchableOpacity>
         </View>
@@ -114,14 +143,24 @@ function Navigator({ menuVisible, setMenuVisible }: any) {
       <Stack.Navigator
         screenOptions={{
           headerStyle: {
-            backgroundColor: '#3b82f6',
+            backgroundColor: Colors.primary,
+            elevation: 4,
+            shadowOpacity: 0.3,
           },
-          headerTintColor: '#fff',
+          headerTintColor: Colors.textInverse,
           headerTitleStyle: {
-            fontWeight: 'bold',
-            fontSize: 20,
+            fontWeight: Typography.fontWeight.bold,
+            fontSize: Typography.fontSize.xl,
           },
           headerLeft: () => <HamburgerButton />,
+          headerBackground: () => (
+            <LinearGradient
+              colors={Colors.gradient.banner}
+              style={{ flex: 1 }}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+            />
+          ),
         }}
       >
         <Stack.Screen
@@ -188,7 +227,7 @@ function AppContent() {
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#3b82f6" />
+        <ActivityIndicator size="large" color={Colors.primary} />
         <Text style={styles.loadingText}>Loading...</Text>
       </View>
     );
@@ -258,18 +297,23 @@ const styles = StyleSheet.create({
   menuHeader: {
     padding: 24,
     paddingTop: 60,
-    backgroundColor: '#3b82f6',
   },
   avatarContainer: {
     width: 72,
     height: 72,
     borderRadius: 36,
-    backgroundColor: '#60a5fa',
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 16,
     borderWidth: 3,
     borderColor: '#fff',
+  },
+  avatarGradient: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 36,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   avatarText: {
     fontSize: 32,
@@ -282,9 +326,17 @@ const styles = StyleSheet.create({
     color: '#fff',
     marginBottom: 4,
   },
+  userRole: {
+    fontSize: 12,
+    color: 'rgba(255, 255, 255, 0.9)',
+    marginBottom: 4,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
   userEmail: {
     fontSize: 14,
-    color: '#bfdbfe',
+    color: 'rgba(255, 255, 255, 0.85)',
     marginBottom: 12,
   },
   storeInfo: {
@@ -319,10 +371,6 @@ const styles = StyleSheet.create({
     marginVertical: 4,
     borderRadius: 8,
   },
-  menuIcon: {
-    fontSize: 20,
-    marginRight: 16,
-  },
   menuItemText: {
     fontSize: 16,
     fontWeight: '500',
@@ -334,11 +382,6 @@ const styles = StyleSheet.create({
     padding: 16,
     marginHorizontal: 10,
     marginBottom: 16,
-  },
-  logoutIcon: {
-    fontSize: 20,
-    color: '#ef4444',
-    marginRight: 16,
   },
   logoutText: {
     fontSize: 16,

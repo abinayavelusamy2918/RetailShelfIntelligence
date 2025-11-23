@@ -300,7 +300,13 @@ function HistoryScreen() {
             <View style={styles.infoRow}>
               <Text style={styles.label}>Time:</Text>
               <Text style={styles.value}>
-                {format(new Date(item.timestamp), 'MMM dd, HH:mm')}
+                {new Date(item.timestamp).toLocaleString('en-US', {
+                  month: 'short',
+                  day: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  hour12: false
+                })}
               </Text>
             </View>
             {item.scanId && (
@@ -367,7 +373,13 @@ function HistoryScreen() {
             <View style={styles.infoRow}>
               <Text style={styles.label}>Time:</Text>
               <Text style={styles.value}>
-                {format(new Date(item.timestamp), 'MMM dd, HH:mm')}
+                {new Date(item.timestamp).toLocaleString('en-US', {
+                  month: 'short',
+                  day: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  hour12: false
+                })}
               </Text>
             </View>
             {item.scanId && (
@@ -386,22 +398,12 @@ function HistoryScreen() {
   const renderDatabaseScan = ({ item }: { item: DatabaseScan }) => {
     console.log(`[HISTORY] Rendering database scan - ID: ${item.scan_id.substring(0, 10)}, Category: ${item.category}`);
 
-    const qualityColor =
-      item.quality_status === 'GOOD' ? '#10b981' :
-      item.quality_status === 'WARNING' ? '#f59e0b' :
-      item.quality_status === 'POOR' ? '#ef4444' : '#6b7280';
-
     return (
       <View style={styles.card}>
         <View style={styles.cardHeader}>
           <View style={[styles.statusBadge, styles.statusSuccess]}>
             <Text style={styles.statusText}>COMPLETED</Text>
           </View>
-          {item.quality_status && (
-            <View style={[styles.statusBadge, { backgroundColor: qualityColor, marginLeft: 8 }]}>
-              <Text style={styles.statusText}>{item.quality_status}</Text>
-            </View>
-          )}
         </View>
 
         <View style={styles.cardBody}>
@@ -493,85 +495,6 @@ function HistoryScreen() {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Upload History</Text>
-        <View style={styles.buttonContainer}>
-          <View style={styles.buttonRow}>
-            {itemsNeedingAction.length > 0 && (
-              <>
-                <TouchableOpacity
-                  style={styles.syncButton}
-                  onPress={handleRetryQueue}
-                >
-                  <Text style={styles.syncButtonText}>Retry Queue</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.clearButton}
-                  onPress={handleClearQueue}
-                >
-                  <Text style={styles.clearButtonText}>Clear Queue</Text>
-                </TouchableOpacity>
-              </>
-            )}
-            {(queuedUploads.length > 0 || history.length > 0 || pending.length > 0) && (
-              <TouchableOpacity
-                style={[styles.clearButton, { backgroundColor: '#FF6B00' }]}
-                onPress={async () => {
-                  const totalCount = queuedUploads.length + history.length + pending.length;
-                  Alert.alert(
-                    'Clear ALL History & Queue',
-                    `Remove ALL ${totalCount} item(s) from queue, history, and pending uploads? This cannot be undone.`,
-                    [
-                      { text: 'Cancel', style: 'cancel' },
-                      {
-                        text: 'Clear Everything',
-                        style: 'destructive',
-                        onPress: async () => {
-                          // Clear all three systems
-                          await UploadQueue.clearAll();
-                          await clearHistory();
-                          await clearAllPendingUploads();
-
-                          // Reload data to reflect changes
-                          await loadData();
-
-                          console.log('[CLEAR] Cleared all upload data from all systems');
-                          Alert.alert('Success', 'All upload data cleared from queue, history, and pending uploads');
-                        },
-                      },
-                    ]
-                  );
-                }}
-              >
-                <Text style={styles.clearButtonText}>
-                  Clear ALL ({queuedUploads.length + history.length + pending.length})
-                </Text>
-              </TouchableOpacity>
-            )}
-          </View>
-          <View style={styles.buttonRow}>
-            {pending.length > 0 && (
-              <TouchableOpacity
-                style={styles.syncButton}
-                onPress={syncPendingUploads}
-                disabled={syncing}
-              >
-                <Text style={styles.syncButtonText}>
-                  {syncing ? 'Syncing...' : `Sync ${pending.length} pending`}
-                </Text>
-              </TouchableOpacity>
-            )}
-            {history.filter(item => item.status === 'failed').length > 0 && (
-              <TouchableOpacity
-                style={styles.clearButton}
-                onPress={handleClearFailedUploads}
-              >
-                <Text style={styles.clearButtonText}>Clear Failed</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        </View>
-      </View>
 
       {history.length === 0 && activeQueue.length === 0 && databaseScans.length === 0 ? (
         <View style={styles.emptyContainer}>
@@ -591,6 +514,92 @@ function HistoryScreen() {
           }
           ListHeaderComponent={
             <>
+              {/* Action Buttons - only show if there are any buttons to display */}
+              {(itemsNeedingAction.length > 0 ||
+                queuedUploads.length > 0 ||
+                history.length > 0 ||
+                pending.length > 0 ||
+                history.filter(item => item.status === 'failed').length > 0) && (
+                <View style={styles.actionButtonsContainer}>
+                  {itemsNeedingAction.length > 0 && (
+                    <View style={styles.buttonRow}>
+                      <TouchableOpacity
+                        style={styles.syncButton}
+                        onPress={handleRetryQueue}
+                      >
+                        <Text style={styles.syncButtonText}>Retry Queue</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.clearButton}
+                        onPress={handleClearQueue}
+                      >
+                        <Text style={styles.clearButtonText}>Clear Queue</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                  {(queuedUploads.length > 0 || history.length > 0 || pending.length > 0) && (
+                    <View style={styles.buttonRow}>
+                      <TouchableOpacity
+                        style={[styles.clearButton, { backgroundColor: '#e11d48' }]}
+                        onPress={async () => {
+                          const totalCount = queuedUploads.length + history.length + pending.length;
+                          Alert.alert(
+                            'Clear ALL History & Queue',
+                            `Remove ALL ${totalCount} item(s) from queue, history, and pending uploads? This cannot be undone.`,
+                            [
+                              { text: 'Cancel', style: 'cancel' },
+                              {
+                                text: 'Clear Everything',
+                                style: 'destructive',
+                                onPress: async () => {
+                                  // Clear all three systems
+                                  await UploadQueue.clearAll();
+                                  await clearHistory();
+                                  await clearAllPendingUploads();
+
+                                  // Reload data to reflect changes
+                                  await loadData();
+
+                                  console.log('[CLEAR] Cleared all upload data from all systems');
+                                  Alert.alert('Success', 'All upload data cleared from queue, history, and pending uploads');
+                                },
+                              },
+                            ]
+                          );
+                        }}
+                      >
+                        <Text style={styles.clearButtonText}>
+                          Clear ALL ({queuedUploads.length + history.length + pending.length})
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                  {pending.length > 0 && (
+                    <View style={styles.buttonRow}>
+                      <TouchableOpacity
+                        style={styles.syncButton}
+                        onPress={syncPendingUploads}
+                        disabled={syncing}
+                      >
+                        <Text style={styles.syncButtonText}>
+                          {syncing ? 'Syncing...' : `Sync ${pending.length} pending`}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                  {history.filter(item => item.status === 'failed').length > 0 && (
+                    <View style={styles.buttonRow}>
+                      <TouchableOpacity
+                        style={styles.clearButton}
+                        onPress={handleClearFailedUploads}
+                      >
+                        <Text style={styles.clearButtonText}>Clear Failed</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                </View>
+              )}
+
               {activeQueue.length > 0 && (
                 <View style={styles.section}>
                   <Text style={styles.sectionTitle}>
@@ -664,18 +673,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#f5f5f5',
   },
-  header: {
+  actionButtonsContainer: {
     backgroundColor: '#fff',
-    padding: 20,
+    padding: 15,
+    paddingTop: 10,
+    paddingBottom: 15,
     borderBottomWidth: 1,
     borderBottomColor: '#e0e0e0',
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    marginBottom: 10,
-  },
-  buttonContainer: {
     gap: 10,
   },
   buttonRow: {
@@ -683,7 +687,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   syncButton: {
-    backgroundColor: '#007AFF',
+    backgroundColor: '#e11d48',
     padding: 12,
     borderRadius: 8,
     alignItems: 'center',
@@ -761,7 +765,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 5,
   },
   retryButton: {
-    backgroundColor: '#007AFF',
+    backgroundColor: '#e11d48',
     padding: 10,
     borderRadius: 6,
     marginTop: 10,

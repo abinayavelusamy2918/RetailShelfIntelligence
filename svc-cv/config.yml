@@ -53,7 +53,7 @@ ocr:
 
 # Product catalog (fetch from svc-api after consolidation)
 product_catalog:
-  meta_service_url: http://svc-api:8000
+  meta_service_url: http://localhost:8000
   cache_ttl_seconds: 300  # Cache product catalog for 5 minutes
 
 # Performance

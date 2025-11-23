@@ -73,11 +73,11 @@ async def get_scans(
             params.append(category)
 
         if from_date:
-            where_clauses.append("DATE(timestamp) >= ?")
+            where_clauses.append("DATE(timestamp, 'localtime') >= ?")
             params.append(from_date)
 
         if to_date:
-            where_clauses.append("DATE(timestamp) <= ?")
+            where_clauses.append("DATE(timestamp, 'localtime') <= ?")
             params.append(to_date)
 
         if quality_status:
@@ -102,7 +102,7 @@ async def get_scans(
         params.extend([limit, offset])
         scans = db.execute_query(query, tuple(params))
 
-        # Parse JSON fields
+        # Parse JSON fields and add action status counts
         for scan in scans:
             # Handle both JSON and Python literal formats
             if scan['quality_metrics']:
@@ -127,6 +127,20 @@ async def get_scans(
                         scan['quality_hints'] = []
             else:
                 scan['quality_hints'] = []
+
+            # Get action status counts for this scan
+            action_counts_query = """
+                SELECT
+                    COUNT(*) as total_actions,
+                    SUM(CASE WHEN status = 'DONE' THEN 1 ELSE 0 END) as completed_actions,
+                    SUM(CASE WHEN status IN ('OPEN', 'IN_PROGRESS') THEN 1 ELSE 0 END) as pending_actions
+                FROM actions
+                WHERE scan_id = ?
+            """
+            action_counts = db.execute_one(action_counts_query, (scan['scan_id'],))
+            scan['total_actions'] = action_counts['total_actions'] or 0
+            scan['completed_actions'] = action_counts['completed_actions'] or 0
+            scan['pending_actions'] = action_counts['pending_actions'] or 0
 
         return {
             "scans": scans,
@@ -156,7 +170,7 @@ async def get_scan_detail(
             raise HTTPException(status_code=404, detail="Scan not found")
 
         # Verify user can access this scan's store
-        await verify_store_access(current_user, scan['store_id'])
+        await verify_store_access(scan['store_id'], current_user)
 
         # Parse JSON fields
         # Handle both JSON and Python literal formats for quality_metrics

@@ -59,14 +59,11 @@ api.interceptors.response.use(
           throw new Error('No refresh token available');
         }
 
-        // Call refresh endpoint
+        // Call refresh endpoint with refresh token in body
         const response = await axios.post(
           `${API_BASE_URL}/auth/refresh`,
-          {},
           {
-            headers: {
-              Authorization: `Bearer ${refreshToken}`,
-            },
+            refresh_token: refreshToken
           }
         );
 
@@ -84,9 +81,13 @@ api.interceptors.response.use(
         return api(originalRequest);
       } catch (refreshError) {
         // Refresh failed - clear tokens and redirect to login
+        console.log('🔒 Session expired. Logging out...');
         localStorage.removeItem('retail_shelf_user');
         localStorage.removeItem('access_token');
         localStorage.removeItem('refresh_token');
+
+        // Store a message for the login page
+        sessionStorage.setItem('session_expired', 'true');
 
         // Redirect to login
         window.location.href = '/login';
@@ -185,6 +186,123 @@ export const analyticsAPI = {
   // GET /analytics/store-performance?from_date=...&to_date=...
   getStorePerformance: async (params) => {
     const response = await api.get('/analytics/store-performance', { params });
+    return response.data;
+  },
+
+  // GET /analytics/action-completion-rate?store_id=...&from_date=...&to_date=...
+  getActionCompletionRate: async (params) => {
+    const response = await api.get('/analytics/action-completion-rate', { params });
+    return response.data;
+  },
+
+  // GET /analytics/action-completion-rate-trends?store_id=...&days=...
+  getActionCompletionRateTrends: async (params) => {
+    const response = await api.get('/analytics/action-completion-rate-trends', { params });
+    return response.data;
+  },
+
+  // GET /analytics/average-resolution-time?store_id=...&from_date=...&to_date=...&group_by=...
+  getAverageResolutionTime: async (params) => {
+    const response = await api.get('/analytics/average-resolution-time', { params });
+    return response.data;
+  },
+
+  // GET /analytics/category-performance?store_id=...&from_date=...&to_date=...
+  getCategoryPerformance: async (params) => {
+    const response = await api.get('/analytics/category-performance', { params });
+    return response.data;
+  },
+
+  // GET /analytics/aisle-performance?store_id=...&from_date=...&to_date=...
+  getAislePerformance: async (params) => {
+    const response = await api.get('/analytics/aisle-performance', { params });
+    return response.data;
+  },
+
+  // GET /analytics/scan-quality-trends?store_id=...&days=...
+  getScanQualityTrends: async (params) => {
+    const response = await api.get('/analytics/scan-quality-trends', { params });
+    return response.data;
+  },
+
+  // GET /analytics/violation-breakdown?store_id=...&from_date=...&to_date=...&group_by=...
+  getViolationBreakdown: async (params) => {
+    const response = await api.get('/analytics/violation-breakdown', { params });
+    return response.data;
+  },
+
+  // GET /analytics/time-comparison?store_id=...&metric=...
+  getTimeComparison: async (params) => {
+    const response = await api.get('/analytics/time-comparison', { params });
+    return response.data;
+  },
+
+  // GET /analytics/staff-productivity?store_id=...&from_date=...&to_date=...
+  getStaffProductivity: async (params) => {
+    const response = await api.get('/analytics/staff-productivity', { params });
+    return response.data;
+  },
+
+  // GET /analytics/inventory-efficiency?store_id=...&from_date=...&to_date=...
+  getInventoryEfficiency: async (params) => {
+    const response = await api.get('/analytics/inventory-efficiency', { params });
+    return response.data;
+  },
+
+  // GET /analytics/regional-benchmarks?store_id=...&from_date=...&to_date=...
+  getRegionalBenchmarks: async (params) => {
+    const response = await api.get('/analytics/regional-benchmarks', { params });
+    return response.data;
+  },
+};
+
+// Sales Analytics API
+export const salesAnalyticsAPI = {
+  // GET /sales/kpis?store_ids=...&start_date=...&end_date=...
+  getKPIs: async (params) => {
+    const response = await api.get('/sales/kpis', { params });
+    return response.data;
+  },
+
+  // GET /sales/revenue-trends?store_ids=...&days=...
+  getRevenueTrends: async (params) => {
+    const response = await api.get('/sales/revenue-trends', { params });
+    return response.data;
+  },
+
+  // GET /sales/product-performance?store_ids=...&start_date=...&end_date=...&limit=...&sort_by=...
+  getProductPerformance: async (params) => {
+    const response = await api.get('/sales/product-performance', { params });
+    return response.data;
+  },
+
+  // GET /sales/revenue-by-store?store_ids=...&start_date=...&end_date=...
+  getRevenueByStore: async (params) => {
+    const response = await api.get('/sales/revenue-by-store', { params });
+    return response.data;
+  },
+
+  // GET /sales/hourly-patterns?store_ids=...&days=...
+  getHourlyPatterns: async (params) => {
+    const response = await api.get('/sales/hourly-patterns', { params });
+    return response.data;
+  },
+
+  // GET /sales/payment-methods?store_ids=...&start_date=...&end_date=...
+  getPaymentMethods: async (params) => {
+    const response = await api.get('/sales/payment-methods', { params });
+    return response.data;
+  },
+
+  // GET /sales/promotion-effectiveness?store_ids=...&start_date=...&end_date=...
+  getPromotionEffectiveness: async (params) => {
+    const response = await api.get('/sales/promotion-effectiveness', { params });
+    return response.data;
+  },
+
+  // GET /sales/regional-benchmarks?store_id=...&start_date=...&end_date=...
+  getRegionalBenchmarks: async (params) => {
+    const response = await api.get('/sales/regional-benchmarks', { params });
     return response.data;
   },
 };

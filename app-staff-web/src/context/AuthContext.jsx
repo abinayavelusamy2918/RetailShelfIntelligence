@@ -61,7 +61,7 @@ export const AuthProvider = ({ children }) => {
         role: data.user.role,
         store_id: data.user.store_ids?.[0] || null,
         store_ids: data.user.store_ids,
-        store_name: data.user.store_ids?.[0] || 'All Stores',
+        store_name: data.user.store_name || 'All Stores',
         permissions: getPermissionsForRole(data.user.role),
       };
 

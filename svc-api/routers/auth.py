@@ -46,6 +46,20 @@ async def login(request: LoginRequest, db: Database = Depends(get_db)):
             # Parse store_ids from JSON
             store_ids = json.loads(user_row['store_ids']) if user_row['store_ids'] else []
 
+            # Get primary store name from stores table
+            store_name = None
+            if store_ids:
+                cursor.execute("""
+                    SELECT store_name FROM stores WHERE store_id = ?
+                """, (store_ids[0],))
+                store_row = cursor.fetchone()
+                if store_row:
+                    store_name = store_row['store_name']
+                else:
+                    store_name = store_ids[0]  # Fallback to store_id if not found
+            elif user_row['role'] == 'regional_manager' or user_row['role'] == 'brand_manager':
+                store_name = "All Stores"
+
             # Create user object
             user = User(
                 user_id=user_row['user_id'],
@@ -53,6 +67,7 @@ async def login(request: LoginRequest, db: Database = Depends(get_db)):
                 name=user_row['name'],
                 role=user_row['role'],
                 store_ids=store_ids,
+                store_name=store_name,
                 is_active=bool(user_row['is_active']),
                 created_at=user_row['created_at'],
                 updated_at=user_row['updated_at']
@@ -192,12 +207,27 @@ async def get_current_user_endpoint(authorization: str = Query(None, alias="Auth
             # Parse store_ids
             store_ids = json.loads(user_row['store_ids']) if user_row['store_ids'] else []
 
+            # Get primary store name from stores table
+            store_name = None
+            if store_ids:
+                cursor.execute("""
+                    SELECT store_name FROM stores WHERE store_id = ?
+                """, (store_ids[0],))
+                store_row = cursor.fetchone()
+                if store_row:
+                    store_name = store_row['store_name']
+                else:
+                    store_name = store_ids[0]  # Fallback to store_id if not found
+            elif user_row['role'] == 'regional_manager' or user_row['role'] == 'brand_manager':
+                store_name = "All Stores"
+
             return User(
                 user_id=user_row['user_id'],
                 email=user_row['email'],
                 name=user_row['name'],
                 role=user_row['role'],
                 store_ids=store_ids,
+                store_name=store_name,
                 is_active=bool(user_row['is_active']),
                 created_at=user_row['created_at'],
                 updated_at=user_row['updated_at']

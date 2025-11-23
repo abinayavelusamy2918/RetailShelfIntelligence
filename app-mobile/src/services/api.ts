@@ -50,7 +50,16 @@ class ApiService {
 
     // Response interceptor to handle 401 errors and refresh tokens
     this.client.interceptors.response.use(
-      (response) => response,
+      (response) => {
+        // Log successful responses
+        console.log('[API] Response received:', {
+          url: response.config.url,
+          status: response.status,
+          data: response.data,
+          params: response.config.params,
+        });
+        return response;
+      },
       async (error) => {
         const originalRequest = error.config;
 
@@ -140,7 +149,8 @@ class ApiService {
   async uploadImage(
     uri: string,
     photos: string,
-    timestamp: string
+    timestamp: string,
+    shelf_id?: string
   ): Promise<{ success: boolean; scanId?: string; message?: string }> {
     try {
       // Create form data
@@ -154,8 +164,11 @@ class ApiService {
       } as any;
 
       formData.append('file', file);
-      formData.append('photos', photos);  // Category name
+      formData.append('photos', photos);  // Category name (backward compatibility)
       formData.append('timestamp', timestamp);
+      if (shelf_id) {
+        formData.append('shelf_id', shelf_id);  // Shelf ID (new)
+      }
 
       console.log('[UPLOAD] Uploading to:', API_CONFIG.BASE_URL + API_ENDPOINTS.UPLOAD_IMAGE);
       console.log('[UPLOAD] FormData params (NOT including file):', { photos, timestamp });
@@ -356,6 +369,24 @@ class ApiService {
       console.error('Failed to get categories:', error);
       // Return default categories if API fails
       return ['Cereals', 'Snacks', 'Beverages', 'Dairy', 'Eggs'];
+    }
+  }
+
+  async getShelves(storeId: string, category?: string): Promise<any> {
+    try {
+      const response = await axios.get(
+        `${API_CONFIG.BASE_URL}/meta/store-shelves`,
+        {
+          params: {
+            store_id: storeId,
+            ...(category && { category }),
+          },
+        }
+      );
+      return response.data;
+    } catch (error) {
+      console.error('Failed to get shelves:', error);
+      throw error;
     }
   }
 

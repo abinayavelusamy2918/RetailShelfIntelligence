@@ -20,6 +20,17 @@ import apiService from '../services/api';
 
 const screenWidth = Dimensions.get('window').width;
 
+const ACTION_TYPE_LABELS: { [key: string]: string } = {
+  RESTOCK: 'Restock',
+  MOVE: 'Move',
+  REORDER: 'Reorder',
+  REMOVE_EXCESS: 'Remove Excess',
+  ADD_FACINGS: 'Add Facings',
+  REPRINT_LABEL: 'Reprint Label',
+  REMOVE_OR_RELOCATE: 'Remove/Relocate',
+  REMOVE: 'Remove',
+};
+
 interface KPICardProps {
   title: string;
   value: string | number;
@@ -46,12 +57,13 @@ export default function DashboardScreen() {
   const [pendingActions, setPendingActions] = useState(0);
   const [completedActions, setCompletedActions] = useState(0);
   const [complianceScore, setComplianceScore] = useState(0);
+  const [restockCompliance, setRestockCompliance] = useState(0);
+  const [planogramCompliance, setPlanogramCompliance] = useState(0);
 
   // Chart Data
   const [actionsByType, setActionsByType] = useState<any[]>([]);
   const [priorityData, setPriorityData] = useState<any[]>([]);
   const [trendData, setTrendData] = useState<any[]>([]);
-  const [storePerformance, setStorePerformance] = useState<any[]>([]);
 
   // Actions list state
   const [actionsByDay, setActionsByDay] = useState<any[]>([]);
@@ -80,30 +92,59 @@ export default function DashboardScreen() {
   const [committedDateTo, setCommittedDateTo] = useState(new Date());
 
   useEffect(() => {
+    // Format dates in local timezone for logging
+    const formatLocalDate = (date: Date) => {
+      const year = date.getFullYear();
+      const month = String(date.getMonth() + 1).padStart(2, '0');
+      const day = String(date.getDate()).padStart(2, '0');
+      return `${year}-${month}-${day}`;
+    };
+    console.log('[DASHBOARD] useEffect triggered - committedDateFrom:', formatLocalDate(committedDateFrom), 'committedDateTo:', formatLocalDate(committedDateTo));
     if (selectedStore) {
       fetchDashboardData();
     }
   }, [selectedStore, committedDateFrom, committedDateTo]);
 
   useEffect(() => {
-    // Fetch actions when on actions tab or date range changes
-    // Note: Filters now trigger immediately on click, so they're not in dependencies
-    console.log('[DASHBOARD] useEffect triggered - activeTab:', activeTab);
+    // Fetch actions when on actions tab, date range, or filters change
+    console.log('[DASHBOARD] useEffect triggered - activeTab:', activeTab, 'actionTypeFilter:', actionTypeFilter, 'priorityFilter:', priorityFilter);
     if (activeTab === 'actions' && selectedStore) {
       console.log('[DASHBOARD] Fetching actions by day');
       fetchActionsByDay();
     }
-  }, [activeTab, selectedStore, committedDateFrom, committedDateTo]);
+  }, [activeTab, selectedStore, committedDateFrom, committedDateTo, actionTypeFilter, priorityFilter]);
 
   const fetchDashboardData = async () => {
     try {
       setLoading(true);
 
+      // Clear all chart data immediately when starting a new fetch
+      // This ensures old data doesn't persist when switching to dates with no data
+      console.log('[DASHBOARD] Clearing existing chart data before fetch');
+      setTotalActions(0);
+      setPendingActions(0);
+      setCompletedActions(0);
+      setComplianceScore(0);
+      setActionsByType([]);
+      setPriorityData([]);
+      setTrendData([]);
+
+      // Format dates in local timezone to avoid timezone conversion issues
+      const formatLocalDate = (date: Date) => {
+        const year = date.getFullYear();
+        const month = String(date.getMonth() + 1).padStart(2, '0');
+        const day = String(date.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+      };
+
       const params = {
         store_id: selectedStore?.id,
-        from_date: committedDateFrom.toISOString().split('T')[0],
-        to_date: committedDateTo.toISOString().split('T')[0],
+        from_date: formatLocalDate(committedDateFrom),
+        to_date: formatLocalDate(committedDateTo),
       };
+
+      console.log('[DASHBOARD] Fetching dashboard data with params:', params);
+      console.log('[DASHBOARD] Selected store:', selectedStore);
 
       // Fetch all data in parallel using Promise.allSettled to handle partial failures
       // This allows the dashboard to show data from successful endpoints even if some fail
@@ -112,13 +153,10 @@ export default function DashboardScreen() {
         apiService.getKPIs(params),
         apiService.getAnalyticsActionsByType(params),
         apiService.getAnalyticsCompliance(params),
-        apiService.getAnalyticsTrends({ days: 7 }),
+        apiService.getAnalyticsTrends({ days: 7, store_id: selectedStore?.id }),
       ];
 
-      // Only fetch store performance for managers
-      if (user?.role === 'store_manager' || user?.role === 'regional_manager') {
-        apiCalls.push(apiService.getAnalyticsStorePerformance(params));
-      }
+      // Mobile app is for Store Staff only - no manager features needed
 
       const results = await Promise.allSettled(apiCalls);
 
@@ -127,15 +165,17 @@ export default function DashboardScreen() {
       const actionsByTypeData = results[1].status === 'fulfilled' ? results[1].value : [];
       const complianceData = results[2].status === 'fulfilled' ? results[2].value : [];
       const trendsData = results[3].status === 'fulfilled' ? results[3].value : [];
-      // Store performance is at index 4 only if user has manager role
-      const storePerformanceData = (user?.role === 'store_manager' || user?.role === 'regional_manager') && results[4]
-        ? (results[4].status === 'fulfilled' ? results[4].value : [])
-        : [];
+
+      // Log API responses for debugging
+      console.log('[DASHBOARD] KPIs response:', kpisData);
+      console.log('[DASHBOARD] Actions by Type response:', actionsByTypeData);
+      console.log('[DASHBOARD] Compliance response:', complianceData);
+      console.log('[DASHBOARD] Trends response:', trendsData);
 
       // Log any failed requests
       results.forEach((result, index) => {
         if (result.status === 'rejected') {
-          const endpoints = ['KPIs', 'Actions by Type', 'Compliance', 'Trends', 'Store Performance'];
+          const endpoints = ['KPIs', 'Actions by Type', 'Compliance', 'Trends'];
           console.warn(`Failed to fetch ${endpoints[index]}:`, result.reason);
         }
       });
@@ -145,6 +185,8 @@ export default function DashboardScreen() {
       setPendingActions(kpisData.pending_actions || 0);
       setCompletedActions(kpisData.completed_actions || 0);
       setComplianceScore(kpisData.compliance_score || 0);
+      setRestockCompliance(kpisData.restock_compliance || 0);
+      setPlanogramCompliance(kpisData.planogram_compliance || 0);
 
       // Prepare chart data from analytics endpoint (returns array directly)
       const chartData = (Array.isArray(actionsByTypeData) ? actionsByTypeData : []).map((item: any) => ({
@@ -161,7 +203,7 @@ export default function DashboardScreen() {
         color: item.name === 'High Priority' ? '#ef4444' : item.name === 'Medium Priority' ? '#f59e0b' : '#10b981',
         legendFontColor: '#374151',
         legendFontSize: 12,
-      })).filter(item => item.count > 0);
+      })); // Don't filter out zero values - show all priorities
 
       setPriorityData(complianceChartData);
 
@@ -174,9 +216,6 @@ export default function DashboardScreen() {
         pending: item.pending || 0,
       }));
       setTrendData(trendsChartData);
-
-      // Set store performance data (may be empty if user doesn't have regional_manager role)
-      setStorePerformance(Array.isArray(storePerformanceData) ? storePerformanceData : []);
 
     } catch (error) {
       console.error('Failed to fetch dashboard data:', error);
@@ -198,10 +237,22 @@ export default function DashboardScreen() {
     try {
       setLoading(true);
 
+      // Clear existing actions data to prevent stale data from showing
+      console.log('[DASHBOARD] Clearing existing actions data before fetch');
+      setActionsByDay([]);
+
+      // Format dates in local timezone to avoid timezone conversion issues
+      const formatLocalDate = (date: Date) => {
+        const year = date.getFullYear();
+        const month = String(date.getMonth() + 1).padStart(2, '0');
+        const day = String(date.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+      };
+
       const params: any = {
         store_id: selectedStore?.id,
-        from_date: committedDateFrom.toISOString().split('T')[0],
-        to_date: committedDateTo.toISOString().split('T')[0],
+        from_date: formatLocalDate(committedDateFrom),
+        to_date: formatLocalDate(committedDateTo),
         status: 'OPEN', // Only show open actions
       };
 
@@ -227,7 +278,7 @@ export default function DashboardScreen() {
     }
   };
 
-  const handleResolveAction = async (actionId: string) => {
+  const handleCompleteAction = async (actionId: string) => {
     setResolvingActionId(actionId);
     try {
       await apiService.updateAction(actionId, {
@@ -238,8 +289,8 @@ export default function DashboardScreen() {
       await fetchActionsByDay();
       setResolvingActionId(null);
     } catch (error) {
-      console.error('Error resolving action:', error);
-      alert('Failed to resolve action. Please try again.');
+      console.error('Error completing action:', error);
+      alert('Failed to complete action. Please try again.');
       setResolvingActionId(null);
     }
   };
@@ -285,7 +336,7 @@ export default function DashboardScreen() {
               <KPICard
                 title="Total Actions"
                 value={totalActions}
-                color="#3b82f6"
+                color="#e11d48"
               />
               <KPICard
                 title="Pending"
@@ -298,151 +349,215 @@ export default function DashboardScreen() {
                 color="#10b981"
               />
               <KPICard
-                title="Compliance"
-                value={`${complianceScore}%`}
-                color="#8b5cf6"
+                title="Restock Compliance"
+                value={`${restockCompliance}%`}
+                color="#e11d48"
+              />
+              <KPICard
+                title="Planogram Compliance"
+                value={`${planogramCompliance}%`}
+                color="#f43f5e"
               />
             </View>
 
-            {/* Actions by Type Chart - Custom styled to match web */}
-            {actionsByType.length > 0 && (
+            {/* Actions Trend Chart */}
+            {trendData.length > 0 && (
               <View style={styles.chartCard}>
-                <Text style={styles.chartTitle}>Actions by Type</Text>
-                <View style={{ padding: 16 }}>
-                  {(() => {
-                    const maxCount = Math.max(...actionsByType.map(i => i.count), 1);
-                    const typeMap: { [key: string]: string } = {
-                      'RESTOCK': 'Restock',
-                      'MOVE': 'Move',
-                      'REORDER': 'Reorder',
-                      'REMOVE_EXCESS': 'Remove Excess',
-                      'ADD_FACINGS': 'Add Facings',
-                      'REPRINT_LABEL': 'Reprint',
-                      'REMOVE_OR_RELOCATE': 'Remove',
-                      'REMOVE': 'Remove',
-                    };
-                    // Match web app colors exactly
-                    const colorMap: { [key: string]: string } = {
-                      'RESTOCK': '#3b82f6',
-                      'MOVE': '#8b5cf6',
-                      'REORDER': '#8b5cf6',
-                      'REMOVE_EXCESS': '#5b5b5b',
-                      'REMOVE': '#6b7280',
-                      'REMOVE_OR_RELOCATE': '#6b7280',
-                      'ADD_FACINGS': '#10b981',
-                      'REPRINT_LABEL': '#f59e0b',
-                    };
+                <Text style={styles.chartTitle}>Actions Trend (Last 7 Days)</Text>
+                <LineChart
+                  data={{
+                    labels: trendData.map(item => item.date || ''),
+                    datasets: [
+                      {
+                        data: trendData.map(item => item.completed || 0),
+                        color: (opacity = 1) => `rgba(16, 185, 129, ${opacity})`, // Green for Completed
+                        strokeWidth: 2,
+                      },
+                      {
+                        data: trendData.map(item => item.pending || 0),
+                        color: (opacity = 1) => `rgba(245, 158, 11, ${opacity})`, // Orange for Pending
+                        strokeWidth: 2,
+                      },
+                      {
+                        data: trendData.map(item => item.count || 0),
+                        color: (opacity = 1) => `rgba(239, 68, 68, ${opacity})`, // Red for Total (matching web app)
+                        strokeWidth: 2,
+                      },
+                    ],
+                    legend: ['Completed', 'Pending', 'Total'],
+                  }}
+                  width={screenWidth - 40}
+                  height={240}
+                  yAxisLabel=""
+                  yAxisSuffix=""
+                  chartConfig={{
+                    backgroundColor: '#ffffff',
+                    backgroundGradientFrom: '#ffffff',
+                    backgroundGradientTo: '#ffffff',
+                    decimalPlaces: 0,
+                    color: (opacity = 1) => `rgba(59, 130, 246, ${opacity})`,
+                    labelColor: (opacity = 1) => `rgba(0, 0, 0, ${opacity})`,
+                    style: {
+                      borderRadius: 16,
+                    },
+                    propsForLabels: {
+                      fontSize: 10,
+                    },
+                    propsForHorizontalLabels: {
+                      fontSize: 10,
+                      textAnchor: 'middle', // Center align X-axis labels like web app
+                    },
+                  }}
+                  style={styles.chart}
+                  bezier
+                />
+              </View>
+            )}
 
-                    return actionsByType.map((item, index) => {
-                      const displayName = typeMap[item.name] || item.name.replace(/_/g, ' ');
-                      const color = colorMap[item.name] || '#6b7280';
-                      const barWidth = (item.count / maxCount) * 100;
+            {/* Actions by Priority Chart */}
+            <View style={styles.chartCard}>
+              <Text style={styles.chartTitle}>Actions by Priority</Text>
+              {priorityData.length > 0 && priorityData.some(item => item.count > 0) ? (
+                <>
+                  <View style={styles.pieChartWrapper}>
+                    <PieChart
+                      data={priorityData.map((item) => ({
+                        name: `${item.count}%`,
+                        population: item.count === 0 ? 0.1 : item.count, // Show tiny slice for 0 values
+                        color: item.color,
+                        legendFontColor: '#374151',
+                        legendFontSize: 13,
+                      }))}
+                      width={screenWidth - 80}
+                      height={220}
+                      chartConfig={{
+                        color: (opacity = 1) => `rgba(255, 255, 255, ${opacity})`,
+                      }}
+                      accessor="population"
+                      backgroundColor="transparent"
+                      paddingLeft="0"
+                      absolute
+                      hasLegend={false}
+                    />
+                  </View>
 
-                      return (
+                  {/* Clickable Legend */}
+                  <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 12, borderTopWidth: 1, borderTopColor: '#e5e7eb' }}>
+                    <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      {priorityData.map((item, index) => (
                         <TouchableOpacity
                           key={index}
-                          onPress={() => handleActionTypeClick(item.name)}
-                          style={{ marginBottom: 16 }}
+                          onPress={() => {
+                            console.log('[COMPLIANCE] Tapped priority:', item.name);
+                            handlePriorityClick(item.name);
+                          }}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            paddingVertical: 8,
+                            paddingHorizontal: 14,
+                            backgroundColor: '#f9fafb',
+                            borderRadius: 16,
+                            borderWidth: 1,
+                            borderColor: '#e5e7eb'
+                          }}
+                          activeOpacity={0.7}
                         >
-                          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
-                            <Text style={{ fontSize: 12, color: '#6b7280', width: 90, fontWeight: '500' }}>
-                              {displayName}
-                            </Text>
-                            <View style={{ flex: 1, height: 32, backgroundColor: '#f9fafb', borderRadius: 8, overflow: 'hidden', marginLeft: 8 }}>
-                              <View
-                                style={{
-                                  height: '100%',
-                                  width: `${barWidth}%`,
-                                  backgroundColor: color,
-                                  borderTopRightRadius: 8,
-                                  borderBottomRightRadius: 8,
-                                }}
-                              />
-                            </View>
-                            <Text style={{ fontSize: 13, fontWeight: '700', color: '#111827', marginLeft: 8, width: 40, textAlign: 'right' }}>
-                              {item.count}
-                            </Text>
-                          </View>
+                          <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: item.color, marginRight: 6 }} />
+                          <Text style={{ fontSize: 12, color: '#374151', fontWeight: '600' }}>
+                            {item.name.replace(' Priority', '')}
+                          </Text>
+                          <Text style={{ fontSize: 11, color: '#6b7280', marginLeft: 4 }}>
+                            {item.count}%
+                          </Text>
                         </TouchableOpacity>
-                      );
-                    });
-                  })()}
-                </View>
-
-                {/* Filter Hint */}
-                <View style={{ paddingHorizontal: 16, paddingBottom: 12 }}>
-                  <Text style={{ fontSize: 11, color: '#9ca3af', fontStyle: 'italic', textAlign: 'center' }}>
-                    Tap any bar to filter actions by type
-                  </Text>
-                </View>
-              </View>
-            )}
-
-            {/* Compliance Status Pie Chart */}
-            {priorityData.length > 0 && (
-              <View style={styles.chartCard}>
-                <Text style={styles.chartTitle}>Compliance Distribution</Text>
-                <View style={styles.pieChartWrapper}>
-                  <PieChart
-                    data={priorityData.map((item) => ({
-                      name: `${item.count}%`,
-                      population: item.count,
-                      color: item.color,
-                      legendFontColor: '#374151',
-                      legendFontSize: 13,
-                    }))}
-                    width={screenWidth - 40}
-                    height={220}
-                    chartConfig={{
-                      color: (opacity = 1) => `rgba(255, 255, 255, ${opacity})`,
-                    }}
-                    accessor="population"
-                    backgroundColor="transparent"
-                    paddingLeft="15"
-                    center={[10, 10]}
-                    absolute
-                    hasLegend={false}
-                  />
-                </View>
-
-                {/* Clickable Legend */}
-                <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 12, borderTopWidth: 1, borderTopColor: '#e5e7eb' }}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    {priorityData.map((item, index) => (
-                      <TouchableOpacity
-                        key={index}
-                        onPress={() => {
-                          console.log('[COMPLIANCE] Tapped priority:', item.name);
-                          handlePriorityClick(item.name);
-                        }}
-                        style={{
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          paddingVertical: 8,
-                          paddingHorizontal: 14,
-                          backgroundColor: '#f9fafb',
-                          borderRadius: 16,
-                          borderWidth: 1,
-                          borderColor: '#e5e7eb'
-                        }}
-                        activeOpacity={0.7}
-                      >
-                        <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: item.color, marginRight: 6 }} />
-                        <Text style={{ fontSize: 12, color: '#374151', fontWeight: '600' }}>
-                          {item.name.replace(' Priority', '')}
-                        </Text>
-                        <Text style={{ fontSize: 11, color: '#6b7280', marginLeft: 4 }}>
-                          {item.count}%
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
+                      ))}
+                    </View>
+                    <Text style={{ fontSize: 10, color: '#9ca3af', fontStyle: 'italic', textAlign: 'center', marginTop: 8 }}>
+                      Tap to filter by priority
+                    </Text>
                   </View>
-                  <Text style={{ fontSize: 10, color: '#9ca3af', fontStyle: 'italic', textAlign: 'center', marginTop: 8 }}>
-                    Tap to filter by priority
+                </>
+              ) : (
+                <View style={{ height: 200, justifyContent: 'center', alignItems: 'center' }}>
+                  <Text style={{ fontSize: 14, color: '#9ca3af', textAlign: 'center' }}>
+                    No priority data available
                   </Text>
                 </View>
-              </View>
-            )}
+              )}
+            </View>
+
+            {/* Actions by Type Chart - Custom styled to match web */}
+            <View style={styles.chartCard}>
+              <Text style={styles.chartTitle}>Actions by Type</Text>
+              {actionsByType.length > 0 ? (
+                <>
+                  <View style={{ padding: 16 }}>
+                    {(() => {
+                      const maxCount = Math.max(...actionsByType.map(i => i.count), 1);
+                      // Match web app colors exactly
+                      const colorMap: { [key: string]: string } = {
+                        'RESTOCK': '#e11d48',
+                        'MOVE': '#f43f5e',
+                        'REORDER': '#fb7185',
+                        'REMOVE_EXCESS': '#5b5b5b',
+                        'REMOVE': '#6b7280',
+                        'REMOVE_OR_RELOCATE': '#6b7280',
+                        'ADD_FACINGS': '#10b981',
+                        'REPRINT_LABEL': '#f59e0b',
+                      };
+
+                      return actionsByType.map((item, index) => {
+                        const displayName = ACTION_TYPE_LABELS[item.name] || item.name;
+                        const color = colorMap[item.name] || '#6b7280';
+                        const barWidth = (item.count / maxCount) * 100;
+
+                        return (
+                          <TouchableOpacity
+                            key={index}
+                            onPress={() => handleActionTypeClick(item.name)}
+                            style={{ marginBottom: 16 }}
+                          >
+                            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
+                              <Text style={{ fontSize: 12, color: '#6b7280', width: 90, fontWeight: '500' }}>
+                                {displayName}
+                              </Text>
+                              <View style={{ flex: 1, height: 32, backgroundColor: '#f9fafb', borderRadius: 8, overflow: 'hidden', marginLeft: 8 }}>
+                                <View
+                                  style={{
+                                    height: '100%',
+                                    width: `${barWidth}%`,
+                                    backgroundColor: color,
+                                    borderTopRightRadius: 8,
+                                    borderBottomRightRadius: 8,
+                                  }}
+                                />
+                              </View>
+                              <Text style={{ fontSize: 13, fontWeight: '700', color: '#111827', marginLeft: 8, width: 40, textAlign: 'right' }}>
+                                {item.count}
+                              </Text>
+                            </View>
+                          </TouchableOpacity>
+                        );
+                      });
+                    })()}
+                  </View>
+
+                  {/* Filter Hint */}
+                  <View style={{ paddingHorizontal: 16, paddingBottom: 12 }}>
+                    <Text style={{ fontSize: 11, color: '#9ca3af', fontStyle: 'italic', textAlign: 'center' }}>
+                      Tap any bar to filter actions by type
+                    </Text>
+                  </View>
+                </>
+              ) : (
+                <View style={{ height: 200, justifyContent: 'center', alignItems: 'center' }}>
+                  <Text style={{ fontSize: 14, color: '#9ca3af', textAlign: 'center' }}>
+                    No action type data available
+                  </Text>
+                </View>
+              )}
+            </View>
           </View>
         );
 
@@ -462,7 +577,6 @@ export default function DashboardScreen() {
                     onPress={() => {
                       console.log('[FILTER] Action type changed to: All');
                       setActionTypeFilter(null);
-                      fetchActionsByDay();
                     }}
                   >
                     <Text style={[styles.filterChipText, !actionTypeFilter && styles.filterChipTextActive]}>
@@ -476,11 +590,10 @@ export default function DashboardScreen() {
                       onPress={() => {
                         console.log('[FILTER] Action type changed to:', type);
                         setActionTypeFilter(type);
-                        fetchActionsByDay();
                       }}
                     >
                       <Text style={[styles.filterChipText, actionTypeFilter === type && styles.filterChipTextActive]}>
-                        {type.replace(/_/g, ' ')}
+                        {ACTION_TYPE_LABELS[type] || type}
                       </Text>
                     </TouchableOpacity>
                   ))}
@@ -496,7 +609,6 @@ export default function DashboardScreen() {
                     onPress={() => {
                       console.log('[FILTER] Priority changed to: All');
                       setPriorityFilter(null);
-                      fetchActionsByDay();
                     }}
                   >
                     <Text style={[styles.filterChipText, !priorityFilter && styles.filterChipTextActive]}>
@@ -510,7 +622,6 @@ export default function DashboardScreen() {
                       onPress={() => {
                         console.log('[FILTER] Priority changed to:', priority);
                         setPriorityFilter(priority);
-                        fetchActionsByDay();
                       }}
                     >
                       <Text style={[styles.filterChipText, priorityFilter === priority && styles.filterChipTextActive]}>
@@ -553,9 +664,11 @@ export default function DashboardScreen() {
                       <Text style={styles.daySummaryText}>
                         Total: <Text style={styles.daySummaryBold}>{day.summary?.total || 0}</Text>
                       </Text>
-                      <Text style={styles.daySummaryHighPriority}>
-                        High: <Text style={styles.daySummaryBold}>{day.summary?.high_priority || 0}</Text>
-                      </Text>
+                      {!priorityFilter && (
+                        <Text style={styles.daySummaryHighPriority}>
+                          High: <Text style={styles.daySummaryBold}>{day.summary?.high_priority || 0}</Text>
+                        </Text>
+                      )}
                     </View>
                   </View>
 
@@ -572,7 +685,7 @@ export default function DashboardScreen() {
                           ]}>
                             <Text style={styles.priorityText}>{action.priority}</Text>
                           </View>
-                          <Text style={styles.actionType}>{action.action_type}</Text>
+                          <Text style={styles.actionType}>{ACTION_TYPE_LABELS[action.action_type] || action.action_type}</Text>
                         </View>
                         <Text style={styles.actionDescription}>{action.description}</Text>
                         {action.aisle && (
@@ -592,11 +705,11 @@ export default function DashboardScreen() {
                             styles.resolveButton,
                             resolvingActionId === action.action_id && styles.resolveButtonDisabled
                           ]}
-                          onPress={() => handleResolveAction(action.action_id)}
+                          onPress={() => handleCompleteAction(action.action_id)}
                           disabled={resolvingActionId === action.action_id}
                         >
                           <Text style={styles.resolveButtonText}>
-                            {resolvingActionId === action.action_id ? 'Resolving...' : 'Resolve'}
+                            {resolvingActionId === action.action_id ? 'Completing...' : 'Complete'}
                           </Text>
                         </TouchableOpacity>
                       </View>
@@ -687,217 +800,7 @@ export default function DashboardScreen() {
           </View>
         );
 
-      case 'trends':
-        return (
-          <View>
-            {trendData.length > 0 && (
-              <View style={styles.chartCard}>
-                <Text style={styles.chartTitle}>Actions Trend (Last 7 Days)</Text>
-                <LineChart
-                  data={{
-                    labels: trendData.map(item => item.date?.substring(5) || ''),
-                    datasets: [
-                      {
-                        data: trendData.map(item => item.completed || 0),
-                        color: (opacity = 1) => `rgba(16, 185, 129, ${opacity})`, // Green for Completed
-                        strokeWidth: 2,
-                      },
-                      {
-                        data: trendData.map(item => item.pending || 0),
-                        color: (opacity = 1) => `rgba(245, 158, 11, ${opacity})`, // Orange for Pending
-                        strokeWidth: 2,
-                      },
-                      {
-                        data: trendData.map(item => item.count || 0),
-                        color: (opacity = 1) => `rgba(59, 130, 246, ${opacity})`, // Blue for Total
-                        strokeWidth: 2,
-                      },
-                    ],
-                    legend: ['Completed', 'Pending', 'Total'],
-                  }}
-                  width={screenWidth - 40}
-                  height={240}
-                  yAxisLabel=""
-                  yAxisSuffix=""
-                  chartConfig={{
-                    backgroundColor: '#ffffff',
-                    backgroundGradientFrom: '#ffffff',
-                    backgroundGradientTo: '#ffffff',
-                    decimalPlaces: 0,
-                    color: (opacity = 1) => `rgba(59, 130, 246, ${opacity})`,
-                    labelColor: (opacity = 1) => `rgba(0, 0, 0, ${opacity})`,
-                    style: {
-                      borderRadius: 16,
-                    },
-                    propsForLabels: {
-                      fontSize: 10,
-                    },
-                  }}
-                  style={styles.chart}
-                  bezier
-                />
-              </View>
-            )}
-
-            {/* Actions by Type Chart - Custom styled to match web */}
-            {actionsByType.length > 0 && (
-              <View style={styles.chartCard}>
-                <Text style={styles.chartTitle}>Actions by Type</Text>
-                <View style={{ padding: 16 }}>
-                  {(() => {
-                    const maxCount = Math.max(...actionsByType.map(i => i.count), 1);
-                    const typeMap: { [key: string]: string } = {
-                      'RESTOCK': 'Restock',
-                      'MOVE': 'Move',
-                      'REORDER': 'Reorder',
-                      'REMOVE_EXCESS': 'Remove Excess',
-                      'ADD_FACINGS': 'Add Facings',
-                      'REPRINT_LABEL': 'Reprint',
-                      'REMOVE_OR_RELOCATE': 'Remove',
-                      'REMOVE': 'Remove',
-                    };
-                    // Match web app colors exactly
-                    const colorMap: { [key: string]: string } = {
-                      'RESTOCK': '#3b82f6',
-                      'MOVE': '#8b5cf6',
-                      'REORDER': '#8b5cf6',
-                      'REMOVE_EXCESS': '#5b5b5b',
-                      'REMOVE': '#6b7280',
-                      'REMOVE_OR_RELOCATE': '#6b7280',
-                      'ADD_FACINGS': '#10b981',
-                      'REPRINT_LABEL': '#f59e0b',
-                    };
-
-                    return actionsByType.map((item, index) => {
-                      const displayName = typeMap[item.name] || item.name.replace(/_/g, ' ');
-                      const color = colorMap[item.name] || '#6b7280';
-                      const barWidth = (item.count / maxCount) * 100;
-
-                      return (
-                        <TouchableOpacity
-                          key={index}
-                          onPress={() => handleActionTypeClick(item.name)}
-                          style={{ marginBottom: 16 }}
-                        >
-                          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
-                            <Text style={{ fontSize: 12, color: '#6b7280', width: 90, fontWeight: '500' }}>
-                              {displayName}
-                            </Text>
-                            <View style={{ flex: 1, height: 32, backgroundColor: '#f9fafb', borderRadius: 8, overflow: 'hidden', marginLeft: 8 }}>
-                              <View
-                                style={{
-                                  height: '100%',
-                                  width: `${barWidth}%`,
-                                  backgroundColor: color,
-                                  borderTopRightRadius: 8,
-                                  borderBottomRightRadius: 8,
-                                }}
-                              />
-                            </View>
-                            <Text style={{ fontSize: 13, fontWeight: '700', color: '#111827', marginLeft: 8, width: 40, textAlign: 'right' }}>
-                              {item.count}
-                            </Text>
-                          </View>
-                        </TouchableOpacity>
-                      );
-                    });
-                  })()}
-                </View>
-
-                {/* Filter Hint */}
-                <View style={{ paddingHorizontal: 16, paddingBottom: 12 }}>
-                  <Text style={{ fontSize: 11, color: '#9ca3af', fontStyle: 'italic', textAlign: 'center' }}>
-                    Tap any bar to filter actions by type
-                  </Text>
-                </View>
-              </View>
-            )}
-          </View>
-        );
-
-      case 'performance':
-        const topStore = storePerformance.length > 0 ? storePerformance[0] : null;
-        const needsAttention = storePerformance.length > 0 ? storePerformance[storePerformance.length - 1] : null;
-
-        return (
-          <View>
-            {storePerformance.length > 0 && (
-              <View style={styles.chartCard}>
-                <Text style={styles.chartTitle}>Store Performance Comparison</Text>
-                <BarChart
-                  data={{
-                    labels: storePerformance.slice(0, 5).map(item => item.store_name?.substring(0, 8) || ''),
-                    datasets: [{
-                      data: storePerformance.slice(0, 5).map(item => item.compliance || 0),
-                    }],
-                  }}
-                  width={screenWidth - 40}
-                  height={220}
-                  yAxisLabel=""
-                  yAxisSuffix="%"
-                  chartConfig={{
-                    backgroundColor: '#ffffff',
-                    backgroundGradientFrom: '#ffffff',
-                    backgroundGradientTo: '#ffffff',
-                    decimalPlaces: 0,
-                    color: (opacity = 1) => `rgba(16, 185, 129, ${opacity})`,
-                    labelColor: (opacity = 1) => `rgba(0, 0, 0, ${opacity})`,
-                    style: {
-                      borderRadius: 16,
-                    },
-                    propsForLabels: {
-                      fontSize: 10,
-                    },
-                  }}
-                  style={styles.chart}
-                  fromZero
-                  showValuesOnTopOfBars
-                />
-              </View>
-            )}
-
-            {/* Performance KPIs */}
-            <View style={styles.performanceGrid}>
-              <View style={styles.performanceCard}>
-                <Text style={styles.performanceCardTitle}>Top Performing Store</Text>
-                {topStore ? (
-                  <View>
-                    <Text style={[styles.performanceStoreName, { color: '#10b981' }]}>
-                      {topStore.store_name}
-                    </Text>
-                    <Text style={styles.performanceDetail}>
-                      {topStore.compliance}% Compliance Score
-                    </Text>
-                    <Text style={styles.performanceDetail}>
-                      {topStore.violations} Active Violations
-                    </Text>
-                  </View>
-                ) : (
-                  <Text style={styles.performanceDetail}>No data available</Text>
-                )}
-              </View>
-
-              <View style={styles.performanceCard}>
-                <Text style={styles.performanceCardTitle}>Needs Attention</Text>
-                {needsAttention ? (
-                  <View>
-                    <Text style={[styles.performanceStoreName, { color: '#f59e0b' }]}>
-                      {needsAttention.store_name}
-                    </Text>
-                    <Text style={styles.performanceDetail}>
-                      {needsAttention.compliance}% Compliance Score
-                    </Text>
-                    <Text style={styles.performanceDetail}>
-                      {needsAttention.violations} Active Violations
-                    </Text>
-                  </View>
-                ) : (
-                  <Text style={styles.performanceDetail}>No data available</Text>
-                )}
-              </View>
-            </View>
-          </View>
-        );
+      // Performance tab removed - Mobile app is for Store Staff only
 
       default:
         return null;
@@ -915,7 +818,7 @@ export default function DashboardScreen() {
   if (loading && !refreshing) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#3b82f6" />
+        <ActivityIndicator size="large" color="#e11d48" />
         <Text style={styles.loadingText}>Loading dashboard...</Text>
       </View>
     );
@@ -942,7 +845,7 @@ export default function DashboardScreen() {
             onPress={() => setShowDateFromPicker(true)}
           >
             <Text style={styles.datePickerText}>
-              {dateFrom.toLocaleDateString()}
+              {committedDateFrom.toLocaleDateString()}
             </Text>
           </TouchableOpacity>
           <Text style={styles.dateRangeSeparator}>to</Text>
@@ -951,7 +854,7 @@ export default function DashboardScreen() {
             onPress={() => setShowDateToPicker(true)}
           >
             <Text style={styles.datePickerText}>
-              {dateTo.toLocaleDateString()}
+              {committedDateTo.toLocaleDateString()}
             </Text>
           </TouchableOpacity>
         </View>
@@ -984,6 +887,7 @@ export default function DashboardScreen() {
                   <TouchableOpacity
                     style={styles.datePickerDoneButton}
                     onPress={() => {
+                      console.log('[DATE_PICKER] Committing dateFrom:', dateFrom.toISOString().split('T')[0]);
                       setShowDateFromPicker(false);
                       setCommittedDateFrom(dateFrom); // Commit the date when Done is pressed
                     }}
@@ -1032,6 +936,7 @@ export default function DashboardScreen() {
                   <TouchableOpacity
                     style={styles.datePickerDoneButton}
                     onPress={() => {
+                      console.log('[DATE_PICKER] Committing dateTo:', dateTo.toISOString().split('T')[0]);
                       setShowDateToPicker(false);
                       setCommittedDateTo(dateTo); // Commit the date when Done is pressed
                     }}
@@ -1066,6 +971,7 @@ export default function DashboardScreen() {
               onChange={(event, selectedDate) => {
                 setShowDateFromPicker(false);
                 if (selectedDate) {
+                  console.log('[DATE_PICKER] Android - Committing dateFrom:', selectedDate.toISOString().split('T')[0]);
                   setDateFrom(selectedDate);
                   setCommittedDateFrom(selectedDate);
                 }
@@ -1080,6 +986,7 @@ export default function DashboardScreen() {
               onChange={(event, selectedDate) => {
                 setShowDateToPicker(false);
                 if (selectedDate) {
+                  console.log('[DATE_PICKER] Android - Committing dateTo:', selectedDate.toISOString().split('T')[0]);
                   setDateTo(selectedDate);
                   setCommittedDateTo(selectedDate);
                 }
@@ -1107,25 +1014,8 @@ export default function DashboardScreen() {
             Actions
           </Text>
         </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.tab, activeTab === 'trends' && styles.tabActive]}
-          onPress={() => setActiveTab('trends')}
-        >
-          <Text style={[styles.tabText, activeTab === 'trends' && styles.tabTextActive]}>
-            Trends
-          </Text>
-        </TouchableOpacity>
         {/* Store Performance tab only visible to managers */}
-        {(user?.role === 'store_manager' || user?.role === 'regional_manager') && (
-          <TouchableOpacity
-            style={[styles.tab, activeTab === 'performance' && styles.tabActive]}
-            onPress={() => setActiveTab('performance')}
-          >
-            <Text style={[styles.tabText, activeTab === 'performance' && styles.tabTextActive]}>
-              Performance
-            </Text>
-          </TouchableOpacity>
-        )}
+        {/* Mobile app is for Store Staff only - Performance tab removed */}
       </View>
 
       {/* Tab Content */}
@@ -1153,7 +1043,8 @@ const styles = StyleSheet.create({
   loadingText: {
     marginTop: 12,
     fontSize: 16,
-    color: '#6b7280',
+    color: '#e11d48',
+    fontWeight: '600',
   },
   emptyText: {
     textAlign: 'center',
@@ -1162,27 +1053,27 @@ const styles = StyleSheet.create({
     color: '#6b7280',
   },
   infoBar: {
-    backgroundColor: '#eff6ff',
+    backgroundColor: '#ffe4e6',
     padding: 12,
     alignItems: 'center',
     borderBottomWidth: 1,
-    borderBottomColor: '#bfdbfe',
+    borderBottomColor: '#fecdd3',
   },
   storeName: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#1e40af',
+    color: '#be123c',
   },
   dateFilterContainer: {
-    backgroundColor: '#eff6ff',
+    backgroundColor: '#ffe4e6',
     padding: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#bfdbfe',
+    borderBottomColor: '#fecdd3',
   },
   dateFilterLabel: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#1e40af',
+    color: '#be123c',
     marginBottom: 8,
   },
   datePickerRow: {
@@ -1197,14 +1088,14 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#bfdbfe',
+    borderColor: '#fecdd3',
     minWidth: 120,
     alignItems: 'center',
   },
   datePickerText: {
     fontSize: 14,
     fontWeight: '500',
-    color: '#1e40af',
+    color: '#be123c',
   },
   dateRangeSeparator: {
     fontSize: 14,
@@ -1228,7 +1119,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   tabActive: {
-    backgroundColor: '#3b82f6',
+    backgroundColor: '#e11d48',
   },
   tabText: {
     fontSize: 13,
@@ -1462,7 +1353,7 @@ const styles = StyleSheet.create({
     color: '#111827',
   },
   datePickerDoneButton: {
-    backgroundColor: '#3b82f6',
+    backgroundColor: '#e11d48',
     paddingHorizontal: 20,
     paddingVertical: 8,
     borderRadius: 8,
@@ -1492,7 +1383,7 @@ const styles = StyleSheet.create({
   filterSectionTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#111827',
+    // color: '#111827',
     marginBottom: 16,
   },
   filterSection: {
@@ -1501,7 +1392,7 @@ const styles = StyleSheet.create({
   filterLabel: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#374151',
+    // color: '#374151',
     marginBottom: 12,
   },
   filterChipsContainer: {
@@ -1518,8 +1409,8 @@ const styles = StyleSheet.create({
     borderColor: '#e5e7eb',
   },
   filterChipActive: {
-    backgroundColor: '#3b82f6',
-    borderColor: '#3b82f6',
+    backgroundColor: '#e11d48',
+    borderColor: '#e11d48',
   },
   filterChipText: {
     fontSize: 13,
@@ -1621,27 +1512,28 @@ const styles = StyleSheet.create({
   },
   actionHeader: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 8,
     marginBottom: 8,
   },
   priorityBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
   },
   priorityHigh: {
-    backgroundColor: '#fee2e2',
+    backgroundColor: '#ef4444',
   },
   priorityMedium: {
-    backgroundColor: '#fef3c7',
+    backgroundColor: '#f59e0b',
   },
   priorityLow: {
-    backgroundColor: '#e0e7ff',
+    backgroundColor: '#e11d48',
   },
   priorityText: {
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '600',
+    color: '#ffffff',
   },
   actionType: {
     fontSize: 14,
@@ -1677,7 +1569,7 @@ const styles = StyleSheet.create({
   },
   resolveButton: {
     flex: 1,
-    backgroundColor: '#10b981',
+    backgroundColor: '#e11d48',
     paddingVertical: 8,
     borderRadius: 6,
     alignItems: 'center',

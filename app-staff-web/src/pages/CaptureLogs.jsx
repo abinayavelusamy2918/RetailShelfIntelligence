@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { format, subDays, addDays } from 'date-fns';
 import { scansAPI, storeAPI, categoriesAPI } from '../services/api';
@@ -14,7 +14,7 @@ export default function CaptureLogs() {
   const [error, setError] = useState(null);
 
   // Filters
-  const [storeId, setStoreId] = useState(user?.store_id || user?.store_ids?.[0] || '');
+  const [storeId, setStoreId] = useState('');
   const [stores, setStores] = useState([]);
   const [categories, setCategories] = useState([]);
   const [category, setCategory] = useState('');
@@ -24,6 +24,17 @@ export default function CaptureLogs() {
 
   // Check if user can view multiple stores
   const canViewAllStores = user?.role === 'store_manager' || user?.role === 'regional_manager';
+
+  // Initialize storeId when user becomes available
+  useEffect(() => {
+    if (user && !storeId) {
+      const initialStoreId = user.store_id || user.store_ids?.[0];
+      if (initialStoreId) {
+        console.log('📍 Setting initial storeId:', initialStoreId);
+        setStoreId(initialStoreId);
+      }
+    }
+  }, [user, storeId]);
 
   // Load stores if user has access to multiple stores
   useEffect(() => {
@@ -35,22 +46,31 @@ export default function CaptureLogs() {
 
           // Set default store if not already set
           if (!storeId && data.stores && data.stores.length > 0) {
+            console.log('📍 Setting storeId from stores list:', data.stores[0].id);
             setStoreId(data.stores[0].id);
           }
         } catch (err) {
           console.error('Failed to load stores:', err);
           // Use hardcoded stores as fallback
-          setStores([
+          const fallbackStores = [
             { id: 'SG001', name: 'Singapore - Orchard' },
             { id: 'SG002', name: 'Singapore - Marina' },
             { id: 'MY001', name: 'Malaysia - KL Central' },
-          ]);
+          ];
+          setStores(fallbackStores);
+
+          // Set first fallback store as default if no storeId
+          if (!storeId) {
+            console.log('📍 Setting storeId from fallback stores:', fallbackStores[0].id);
+            setStoreId(fallbackStores[0].id);
+          }
         }
       }
     };
 
     loadStores();
-  }, [canViewAllStores, user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canViewAllStores]); // Remove 'user' to prevent infinite loop
 
   // Load categories when store changes
   useEffect(() => {
@@ -70,14 +90,9 @@ export default function CaptureLogs() {
     loadCategories();
   }, [storeId]);
 
-  // Fetch scans when filters change
-  useEffect(() => {
-    if (storeId) {
-      fetchScans();
-    }
-  }, [storeId, category, dateFrom, dateTo]);
+  const fetchScans = useCallback(async () => {
+    console.log('🔍 fetchScans called with:', { storeId, dateFrom, dateTo, category });
 
-  const fetchScans = async () => {
     try {
       setLoading(true);
       setError(null);
@@ -92,24 +107,39 @@ export default function CaptureLogs() {
         params.category = category;
       }
 
+      console.log('📡 Calling scansAPI.getScans with params:', params);
       const data = await scansAPI.getScans(params);
+      console.log('✅ Received data from API:', data);
+      console.log('📊 Number of scans:', data.scans?.length || 0);
       setScans(data.scans || []);
     } catch (err) {
-      console.error('Error fetching scans:', err);
+      console.error('❌ Error fetching scans:', err);
       setError('Failed to load capture logs. Please try again.');
       // Use mock data for demo
       setScans(generateMockScans());
     } finally {
       setLoading(false);
     }
-  };
+  }, [storeId, dateFrom, dateTo, category]);
 
-  const handleRowClick = (scanId) => {
+  // Fetch scans when filters change
+  useEffect(() => {
+    console.log('⚡ useEffect triggered - storeId:', storeId);
+    if (storeId) {
+      console.log('✅ storeId exists, calling fetchScans');
+      fetchScans();
+    } else {
+      console.log('❌ No storeId, skipping fetchScans');
+    }
+  }, [storeId, fetchScans]);
+
+  const handleRowClick = useCallback((scanId) => {
     navigate(`/scans/${scanId}`);
-  };
+  }, [navigate]);
 
-  const getQualityBadge = (quality) => {
-    if (quality?.ok) {
+  const getQualityBadge = useCallback((scan) => {
+    // Check quality_status field from API response
+    if (scan.quality_status === 'GOOD') {
       return (
         <span className="badge badge-success">
           <Check size={14} style={{ marginRight: '4px' }} />
@@ -123,9 +153,9 @@ export default function CaptureLogs() {
         Issues
       </span>
     );
-  };
+  }, []);
 
-  const getViolationCount = (scan) => {
+  const getViolationCount = useCallback((scan) => {
     // Use total_violations from API response directly
     if (scan && scan.total_violations !== undefined) {
       return scan.total_violations;
@@ -136,7 +166,52 @@ export default function CaptureLogs() {
              (scan.summary.unexpected || 0) + (scan.summary.facings_short || 0);
     }
     return 0;
-  };
+  }, []);
+
+  const getStatusBadge = useCallback((scan) => {
+    // Determine status based on action completion
+    const totalActions = scan.total_actions || 0;
+    const pendingActions = scan.pending_actions || 0;
+    const completedActions = scan.completed_actions || 0;
+
+    if (totalActions === 0) {
+      // No actions means no issues detected
+      return (
+        <span className="badge badge-success">
+          <Check size={14} style={{ marginRight: '4px' }} />
+          Good
+        </span>
+      );
+    }
+
+    if (pendingActions === 0 && completedActions > 0) {
+      // All actions completed
+      return (
+        <span className="badge badge-success">
+          <Check size={14} style={{ marginRight: '4px' }} />
+          Resolved
+        </span>
+      );
+    }
+
+    if (completedActions > 0 && pendingActions > 0) {
+      // Partially completed
+      return (
+        <span className="badge badge-info">
+          <AlertTriangle size={14} style={{ marginRight: '4px' }} />
+          In Progress ({completedActions}/{totalActions})
+        </span>
+      );
+    }
+
+    // Has pending actions
+    return (
+      <span className="badge badge-warning">
+        <AlertTriangle size={14} style={{ marginRight: '4px' }} />
+        Needs Attention
+      </span>
+    );
+  }, []);
 
   return (
     <div className="container">
@@ -279,18 +354,14 @@ export default function CaptureLogs() {
                     <td>
                       <span className="category-tag">{scan.category}</span>
                     </td>
-                    <td>{getQualityBadge(scan.quality)}</td>
+                    <td>{getQualityBadge(scan)}</td>
                     <td>
                       <span className="violation-count">
                         {getViolationCount(scan)}
                       </span>
                     </td>
                     <td>
-                      {getViolationCount(scan) > 0 ? (
-                        <span className="badge badge-warning">Needs Attention</span>
-                      ) : (
-                        <span className="badge badge-success">Good</span>
-                      )}
+                      {getStatusBadge(scan)}
                     </td>
                   </tr>
                 ))}
