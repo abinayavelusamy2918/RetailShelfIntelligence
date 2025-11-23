@@ -8,7 +8,7 @@ services:
       dockerfile: Dockerfile
     container_name: retail-shelf-api
     environment:
-      CV_SERVICE_URL: http://svc-cv:8001
+      CV_SERVICE_URL: http://svc-cv:8002
       SQLITE_PATH: /data/retail_shelf.db
     ports:
       - "8000:8000"
@@ -29,9 +29,9 @@ services:
       MODEL_PATH: /app/models
       API_SERVICE_URL: http://svc-api:8000
       SQLITE_PATH: /data/retail_shelf.db
-      OPENAI_API_KEY: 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  # Replace with your actual OpenAI API key (sk-...)
+      OPENAI_API_KEY: ${OPENAI_API_KEY}  # Set in .env file (never commit .env to git!)
     ports:
-      - "8001:8001"
+      - "8002:8002"
     volumes:
       - ../svc-cv:/app
       - cv_models:/app/models
