@@ -95,11 +95,11 @@ async def get_shelf_performance(
             -- Extract slot positions from planogram JSON
             SELECT
                 p.shelf_id,
-                json_extract(slot.value, '$.slot_id') as slot_id,
-                CAST(json_extract(slot.value, '$.row') AS INTEGER) as row_num
+                slot->>'slot_id' as slot_id,
+                CAST(slot->>'row' AS INTEGER) as row_num
             FROM planograms p,
-            json_each(p.slots) as slot
-            WHERE json_extract(slot.value, '$.slot_id') IS NOT NULL
+            jsonb_array_elements(CAST(p.slots AS JSONB)) as slot
+            WHERE slot->>'slot_id' IS NOT NULL
         ),
         current_sales AS (
             -- Current period sales
@@ -150,19 +150,19 @@ async def get_shelf_performance(
         """
 
         # Execute query using custom Database class
-        # Replace named parameters with ? in order of appearance
+        # Replace named parameters with %s in order of appearance
         # Parameters in query: :store_id, :store_id, :start_date, :end_date, :store_id, :prev_start_date, :prev_end_date, :store_id
-        query_with_placeholders = query.replace(":store_id", "?").replace(":start_date", "?").replace(":end_date", "?").replace(":prev_start_date", "?").replace(":prev_end_date", "?")
+        query_with_placeholders = query.replace(":store_id", "%s").replace(":start_date", "%s").replace(":end_date", "%s").replace(":prev_start_date", "%s").replace(":prev_end_date", "%s")
 
         rows = db.execute_query(query_with_placeholders, (
-            store_id,       # 1st ? - latest_positions WHERE
-            store_id,       # 2nd ? - subquery WHERE
-            start_date,     # 3rd ? - current_sales BETWEEN start
-            end_date,       # 4th ? - current_sales BETWEEN end
-            store_id,       # 5th ? - current_sales WHERE
-            prev_start_dt.strftime("%Y-%m-%d"),  # 6th ? - previous_sales BETWEEN start
-            prev_end_dt.strftime("%Y-%m-%d"),    # 7th ? - previous_sales BETWEEN end
-            store_id        # 8th ? - previous_sales WHERE
+            store_id,       # 1st %s - latest_positions WHERE
+            store_id,       # 2nd %s - subquery WHERE
+            start_date,     # 3rd %s - current_sales BETWEEN start
+            end_date,       # 4th %s - current_sales BETWEEN end
+            store_id,       # 5th %s - current_sales WHERE
+            prev_start_dt.strftime("%Y-%m-%d"),  # 6th %s - previous_sales BETWEEN start
+            prev_end_dt.strftime("%Y-%m-%d"),    # 7th %s - previous_sales BETWEEN end
+            store_id        # 8th %s - previous_sales WHERE
         ))
 
         # Process results and aggregate by aisle, shelf, and position

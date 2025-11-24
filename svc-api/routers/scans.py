@@ -51,37 +51,37 @@ async def get_scans(
             if store_id:
                 # Verify user can access the requested store
                 await verify_store_access(store_id, current_user)
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
             else:
                 # Filter to user's accessible stores
                 if len(accessible_stores) == 1:
-                    where_clauses.append("store_id = ?")
+                    where_clauses.append("store_id = %s")
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join('%s' * len(accessible_stores))
                     where_clauses.append(f"store_id IN ({placeholders})")
                     params.extend(accessible_stores)
         else:
             # Regional manager - can access all stores
             if store_id:
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
 
         if category:
-            where_clauses.append("category = ?")
+            where_clauses.append("category = %s")
             params.append(category)
 
         if from_date:
-            where_clauses.append("DATE(timestamp, 'localtime') >= ?")
+            where_clauses.append("DATE(timestamp) >= %s")
             params.append(from_date)
 
         if to_date:
-            where_clauses.append("DATE(timestamp, 'localtime') <= ?")
+            where_clauses.append("DATE(timestamp) <= %s")
             params.append(to_date)
 
         if quality_status:
-            where_clauses.append("quality_status = ?")
+            where_clauses.append("quality_status = %s")
             params.append(quality_status)
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
@@ -97,7 +97,7 @@ async def get_scans(
             FROM scans
             WHERE 1=1 {where_str}
             ORDER BY timestamp DESC
-            LIMIT ? OFFSET ?
+            LIMIT %s OFFSET %s
         """
         params.extend([limit, offset])
         scans = db.execute_query(query, tuple(params))
@@ -135,7 +135,7 @@ async def get_scans(
                     SUM(CASE WHEN status = 'DONE' THEN 1 ELSE 0 END) as completed_actions,
                     SUM(CASE WHEN status IN ('OPEN', 'IN_PROGRESS') THEN 1 ELSE 0 END) as pending_actions
                 FROM actions
-                WHERE scan_id = ?
+                WHERE scan_id = %s
             """
             action_counts = db.execute_one(action_counts_query, (scan['scan_id'],))
             scan['total_actions'] = action_counts['total_actions'] or 0
@@ -163,7 +163,7 @@ async def get_scan_detail(
     """Get scan details including violations"""
     try:
         # Get scan
-        scan_query = "SELECT * FROM scans WHERE scan_id = ?"
+        scan_query = "SELECT * FROM scans WHERE scan_id = %s"
         scan = db.execute_one(scan_query, (scan_id,))
 
         if not scan:
@@ -198,7 +198,7 @@ async def get_scan_detail(
             scan['quality_hints'] = []
 
         # Get violations
-        violations_query = "SELECT * FROM violations WHERE scan_id = ?"
+        violations_query = "SELECT * FROM violations WHERE scan_id = %s"
         violations = db.execute_query(violations_query, (scan_id,))
 
         # Parse violation details
@@ -217,7 +217,7 @@ async def get_scan_detail(
         scan['violations'] = violations
 
         # Get detections
-        detections_query = "SELECT * FROM detections WHERE scan_id = ? ORDER BY confidence DESC"
+        detections_query = "SELECT * FROM detections WHERE scan_id = %s ORDER BY confidence DESC"
         detections = db.execute_query(detections_query, (scan_id,))
 
         # Format detections for frontend
@@ -233,7 +233,7 @@ async def get_scan_detail(
         ]
 
         # Get recommendations
-        recommendations_query = "SELECT * FROM recommendations WHERE scan_id = ? ORDER BY priority DESC, created_at ASC"
+        recommendations_query = "SELECT * FROM recommendations WHERE scan_id = %s ORDER BY priority DESC, created_at ASC"
         recommendations = db.execute_query(recommendations_query, (scan_id,))
 
         # Parse recommendation details
@@ -284,7 +284,7 @@ async def create_scan(
                 scan_id, store_id, aisle, category, timestamp,
                 image_url, thumbnail_url, quality_status, quality_metrics,
                 quality_hints, total_detections, total_violations, processing_status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """
 
         with db.get_cursor() as cursor:
@@ -337,7 +337,7 @@ async def create_violation(
             INSERT INTO violations (
                 violation_id, scan_id, violation_type, sku_id, slot_id,
                 severity, product_name, brand, details
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
         """
 
         with db.get_cursor() as cursor:
@@ -390,7 +390,7 @@ async def create_detection(
             INSERT INTO detections (
                 detection_id, scan_id, sku_id, label, confidence,
                 bbox_x1, bbox_y1, bbox_x2, bbox_y2, slot_id, depth_count
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """
 
         with db.get_cursor() as cursor:
@@ -440,7 +440,7 @@ async def create_recommendation(
             INSERT INTO recommendations (
                 recommendation_id, scan_id, type, priority, sku_id,
                 product_name, action, details
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         """
 
         with db.get_cursor() as cursor:

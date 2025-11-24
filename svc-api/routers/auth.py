@@ -31,13 +31,17 @@ async def login(request: LoginRequest, db: Database = Depends(get_db)):
             cursor.execute("""
                 SELECT user_id, email, password_hash, name, role, store_ids, is_active, created_at, updated_at
                 FROM users
-                WHERE email = ? AND is_active = 1
+                WHERE email = %s AND is_active = 1
             """, (request.email,))
 
-            user_row = cursor.fetchone()
+            result = cursor.fetchone()
 
-            if not user_row:
+            if not result:
                 raise HTTPException(status_code=401, detail="Invalid email or password")
+
+            # Convert tuple to dict for pg8000 compatibility
+            columns = [desc[0] for desc in cursor.description]
+            user_row = dict(zip(columns, result))
 
             # Verify password
             if not verify_password(request.password, user_row['password_hash']):
@@ -50,10 +54,12 @@ async def login(request: LoginRequest, db: Database = Depends(get_db)):
             store_name = None
             if store_ids:
                 cursor.execute("""
-                    SELECT store_name FROM stores WHERE store_id = ?
+                    SELECT store_name FROM stores WHERE store_id = %s
                 """, (store_ids[0],))
-                store_row = cursor.fetchone()
-                if store_row:
+                result = cursor.fetchone()
+                if result:
+                    columns = [desc[0] for desc in cursor.description]
+                    store_row = dict(zip(columns, result))
                     store_name = store_row['store_name']
                 else:
                     store_name = store_ids[0]  # Fallback to store_id if not found
@@ -128,13 +134,17 @@ async def refresh_token(request: RefreshTokenRequest, db: Database = Depends(get
             cursor.execute("""
                 SELECT user_id, email, role, store_ids, is_active
                 FROM users
-                WHERE user_id = ? AND is_active = 1
+                WHERE user_id = %s AND is_active = 1
             """, (user_id,))
 
-            user_row = cursor.fetchone()
+            result = cursor.fetchone()
 
-            if not user_row:
+            if not result:
                 raise HTTPException(status_code=401, detail="User not found")
+
+            # Convert tuple to dict for pg8000 compatibility
+            columns = [desc[0] for desc in cursor.description]
+            user_row = dict(zip(columns, result))
 
             # Parse store_ids
             store_ids = json.loads(user_row['store_ids']) if user_row['store_ids'] else []
@@ -196,13 +206,17 @@ async def get_current_user_endpoint(authorization: str = Query(None, alias="Auth
             cursor.execute("""
                 SELECT user_id, email, name, role, store_ids, is_active, created_at, updated_at
                 FROM users
-                WHERE user_id = ? AND is_active = 1
+                WHERE user_id = %s AND is_active = 1
             """, (user_id,))
 
-            user_row = cursor.fetchone()
+            result = cursor.fetchone()
 
-            if not user_row:
+            if not result:
                 raise HTTPException(status_code=401, detail="User not found")
+
+            # Convert tuple to dict for pg8000 compatibility
+            columns = [desc[0] for desc in cursor.description]
+            user_row = dict(zip(columns, result))
 
             # Parse store_ids
             store_ids = json.loads(user_row['store_ids']) if user_row['store_ids'] else []
@@ -211,10 +225,12 @@ async def get_current_user_endpoint(authorization: str = Query(None, alias="Auth
             store_name = None
             if store_ids:
                 cursor.execute("""
-                    SELECT store_name FROM stores WHERE store_id = ?
+                    SELECT store_name FROM stores WHERE store_id = %s
                 """, (store_ids[0],))
-                store_row = cursor.fetchone()
-                if store_row:
+                store_result = cursor.fetchone()
+                if store_result:
+                    columns = [desc[0] for desc in cursor.description]
+                    store_row = dict(zip(columns, store_result))
                     store_name = store_row['store_name']
                 else:
                     store_name = store_ids[0]  # Fallback to store_id if not found

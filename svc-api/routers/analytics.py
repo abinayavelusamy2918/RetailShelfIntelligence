@@ -52,19 +52,19 @@ async def get_analytics_kpis(
             if store_id:
                 # Verify user can access the requested store
                 await verify_store_access(store_id, current_user)
-                where_actions.append("s.store_id = ?")
+                where_actions.append("s.store_id = %s")
                 params_actions.append(store_id)
-                where_scans.append("s.store_id = ?")
+                where_scans.append("s.store_id = %s")
                 params_scans.append(store_id)
             else:
                 # Filter to user's accessible stores
                 if len(accessible_stores) == 1:
-                    where_actions.append("s.store_id = ?")
+                    where_actions.append("s.store_id = %s")
                     params_actions.append(accessible_stores[0])
-                    where_scans.append("s.store_id = ?")
+                    where_scans.append("s.store_id = %s")
                     params_scans.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join(['%s'] * len(accessible_stores))
                     where_actions.append(f"s.store_id IN ({placeholders})")
                     params_actions.extend(accessible_stores)
                     where_scans.append(f"s.store_id IN ({placeholders})")
@@ -72,21 +72,21 @@ async def get_analytics_kpis(
         else:
             # Regional manager - can access all stores
             if store_id:
-                where_actions.append("s.store_id = ?")
+                where_actions.append("s.store_id = %s")
                 params_actions.append(store_id)
-                where_scans.append("s.store_id = ?")
+                where_scans.append("s.store_id = %s")
                 params_scans.append(store_id)
 
         if from_date:
-            where_actions.append("DATE(s.timestamp, 'localtime') >= ?")
+            where_actions.append("DATE(s.timestamp) >= %s")
             params_actions.append(from_date)
-            where_scans.append("DATE(s.timestamp, 'localtime') >= ?")
+            where_scans.append("DATE(s.timestamp) >= %s")
             params_scans.append(from_date)
 
         if to_date:
-            where_actions.append("DATE(s.timestamp, 'localtime') <= ?")
+            where_actions.append("DATE(s.timestamp) <= %s")
             params_actions.append(to_date)
-            where_scans.append("DATE(s.timestamp, 'localtime') <= ?")
+            where_scans.append("DATE(s.timestamp) <= %s")
             params_scans.append(to_date)
 
         where_actions_str = " AND " + " AND ".join(where_actions) if where_actions else ""
@@ -213,33 +213,33 @@ async def get_analytics_trends(
             if store_id:
                 # Verify user can access the requested store
                 await verify_store_access(store_id, current_user)
-                where_clause = "AND store_id = ?"
+                where_clause = "AND store_id = %s"
                 params.append(store_id)
             else:
                 # Filter to user's accessible stores
                 if len(accessible_stores) == 1:
-                    where_clause = "AND store_id = ?"
+                    where_clause = "AND store_id = %s"
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join(['%s'] * len(accessible_stores))
                     where_clause = f"AND store_id IN ({placeholders})"
                     params.extend(accessible_stores)
         else:
             # Regional manager - can access all stores
             if store_id:
-                where_clause = "AND store_id = ?"
+                where_clause = "AND store_id = %s"
                 params.append(store_id)
 
         query = f"""
             SELECT
-                DATE(created_at, 'localtime') as date,
+                DATE(created_at) as date,
                 SUM(CASE WHEN status = 'DONE' THEN 1 ELSE 0 END) as completed,
                 SUM(CASE WHEN status IN ('OPEN', 'IN_PROGRESS') THEN 1 ELSE 0 END) as pending,
                 COUNT(*) as total
             FROM actions
-            WHERE DATE(created_at, 'localtime') >= DATE('now', '-' || ? || ' days')
+            WHERE DATE(created_at) >= CURRENT_DATE - INTERVAL '1 day' * %s
             {where_clause}
-            GROUP BY DATE(created_at, 'localtime')
+            GROUP BY DATE(created_at)
             ORDER BY date ASC
         """
 
@@ -284,36 +284,36 @@ async def get_analytics_actions_by_type(
             if store_id:
                 # Verify user can access the requested store
                 await verify_store_access(store_id, current_user)
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
             else:
                 # Filter to user's accessible stores
                 if len(accessible_stores) == 1:
-                    where_clauses.append("store_id = ?")
+                    where_clauses.append("store_id = %s")
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join(['%s'] * len(accessible_stores))
                     where_clauses.append(f"store_id IN ({placeholders})")
                     params.extend(accessible_stores)
         else:
             # Regional manager - can access all stores
             if store_id:
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
 
         if from_date:
-            where_clauses.append("DATE(created_at, 'localtime') >= ?")
+            where_clauses.append("DATE(created_at) >= %s")
             params.append(from_date)
 
         if to_date:
-            where_clauses.append("DATE(created_at, 'localtime') <= ?")
+            where_clauses.append("DATE(created_at) <= %s")
             params.append(to_date)
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
 
         query = f"""
             SELECT
-                action_type as typeKey,
+                action_type,
                 COUNT(*) as count
             FROM actions
             WHERE status IN ('OPEN', 'IN_PROGRESS') {where_str}
@@ -337,7 +337,8 @@ async def get_analytics_actions_by_type(
 
         # Add display names
         for row in results:
-            row['type'] = type_names.get(row['typeKey'], row['typeKey'])
+            row['typeKey'] = row['action_type']
+            row['type'] = type_names.get(row['action_type'], row['action_type'])
 
         return results
 
@@ -377,29 +378,29 @@ async def get_analytics_compliance(
             if store_id:
                 # Verify user can access the requested store
                 await verify_store_access(store_id, current_user)
-                where_clauses.append("s.store_id = ?")
+                where_clauses.append("s.store_id = %s")
                 params.append(store_id)
             else:
                 # Filter to user's accessible stores
                 if len(accessible_stores) == 1:
-                    where_clauses.append("s.store_id = ?")
+                    where_clauses.append("s.store_id = %s")
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join(['%s'] * len(accessible_stores))
                     where_clauses.append(f"s.store_id IN ({placeholders})")
                     params.extend(accessible_stores)
         else:
             # Regional manager - can access all stores
             if store_id:
-                where_clauses.append("s.store_id = ?")
+                where_clauses.append("s.store_id = %s")
                 params.append(store_id)
 
         if from_date:
-            where_clauses.append("DATE(s.timestamp, 'localtime') >= ?")
+            where_clauses.append("DATE(s.timestamp) >= %s")
             params.append(from_date)
 
         if to_date:
-            where_clauses.append("DATE(s.timestamp, 'localtime') <= ?")
+            where_clauses.append("DATE(s.timestamp) <= %s")
             params.append(to_date)
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
@@ -503,11 +504,11 @@ async def get_analytics_store_performance(
         params = []
 
         if from_date:
-            where_clauses.append("DATE(s.timestamp, 'localtime') >= ?")
+            where_clauses.append("DATE(s.timestamp) >= %s")
             params.append(from_date)
 
         if to_date:
-            where_clauses.append("DATE(s.timestamp, 'localtime') <= ?")
+            where_clauses.append("DATE(s.timestamp) <= %s")
             params.append(to_date)
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
@@ -520,14 +521,14 @@ async def get_analytics_store_performance(
                 SUM(s.total_violations) as violations,
                 ROUND(
                     CAST(SUM(CASE WHEN s.total_violations = 0 THEN 1 ELSE 0 END) AS FLOAT) /
-                    COUNT(DISTINCT s.scan_id) * 100,
+                    NULLIF(COUNT(DISTINCT s.scan_id), 0) * 100,
                     1
                 ) as compliance
             FROM stores st
             LEFT JOIN scans s ON st.store_id = s.store_id
-            WHERE st.is_active = 1 {where_str}
+            WHERE st.is_active = TRUE {where_str}
             GROUP BY st.store_id, st.store_name
-            ORDER BY compliance DESC
+            ORDER BY compliance DESC NULLS LAST
         """
 
         results = db.execute_query(query, tuple(params) if params else None)
@@ -575,27 +576,27 @@ async def get_action_completion_rate(
         if accessible_stores is not None:
             if store_id:
                 await verify_store_access(store_id, current_user)
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
             else:
                 if len(accessible_stores) == 1:
-                    where_clauses.append("store_id = ?")
+                    where_clauses.append("store_id = %s")
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join(['%s'] * len(accessible_stores))
                     where_clauses.append(f"store_id IN ({placeholders})")
                     params.extend(accessible_stores)
         else:
             if store_id:
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
 
         if from_date:
-            where_clauses.append("DATE(created_at, 'localtime') >= ?")
+            where_clauses.append("DATE(created_at) >= %s")
             params.append(from_date)
 
         if to_date:
-            where_clauses.append("DATE(created_at, 'localtime') <= ?")
+            where_clauses.append("DATE(created_at) <= %s")
             params.append(to_date)
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
@@ -655,36 +656,35 @@ async def get_action_completion_rate_trends(
         if accessible_stores is not None:
             if store_id:
                 await verify_store_access(store_id, current_user)
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
             else:
                 if len(accessible_stores) == 1:
-                    where_clauses.append("store_id = ?")
+                    where_clauses.append("store_id = %s")
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join(['%s'] * len(accessible_stores))
                     where_clauses.append(f"store_id IN ({placeholders})")
                     params.extend(accessible_stores)
         else:
             if store_id:
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
 
         # Date filter for last N days
-        where_clauses.append("DATE(created_at, 'localtime') >= DATE('now', 'localtime', ?)")
-        params.append(f'-{days} days')
+        where_clauses.append(f"DATE(created_at) >= CURRENT_DATE - INTERVAL '{days} days'")
 
         where_str = " AND ".join(where_clauses) if where_clauses else "1=1"
 
         query = f"""
             SELECT
-                DATE(created_at, 'localtime') as date,
+                DATE(created_at) as date,
                 COUNT(*) as total,
                 SUM(CASE WHEN status = 'DONE' THEN 1 ELSE 0 END) as completed,
                 SUM(CASE WHEN status IN ('OPEN', 'IN_PROGRESS') THEN 1 ELSE 0 END) as pending
             FROM actions
             WHERE {where_str}
-            GROUP BY DATE(created_at, 'localtime')
+            GROUP BY DATE(created_at)
             ORDER BY date ASC
         """
 
@@ -744,27 +744,27 @@ async def get_average_resolution_time(
         if accessible_stores is not None:
             if store_id:
                 await verify_store_access(store_id, current_user)
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
             else:
                 if len(accessible_stores) == 1:
-                    where_clauses.append("store_id = ?")
+                    where_clauses.append("store_id = %s")
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join(['%s'] * len(accessible_stores))
                     where_clauses.append(f"store_id IN ({placeholders})")
                     params.extend(accessible_stores)
         else:
             if store_id:
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
 
         if from_date:
-            where_clauses.append("DATE(created_at, 'localtime') >= ?")
+            where_clauses.append("DATE(created_at) >= %s")
             params.append(from_date)
 
         if to_date:
-            where_clauses.append("DATE(created_at, 'localtime') <= ?")
+            where_clauses.append("DATE(created_at) <= %s")
             params.append(to_date)
 
         where_str = " AND ".join(where_clauses)
@@ -782,7 +782,7 @@ async def get_average_resolution_time(
                 SELECT
                     {group_field} as group_key,
                     COUNT(*) as completed_count,
-                    ROUND(AVG((julianday(completed_at) - julianday(created_at)) * 24), 1) as avg_resolution_hours
+                    ROUND(CAST(AVG(((CAST(completed_at AS DATE) - CAST(created_at AS DATE))) * 24) AS NUMERIC), 1) as avg_resolution_hours
                 FROM actions
                 WHERE {where_str}
                 GROUP BY {group_field}
@@ -804,7 +804,7 @@ async def get_average_resolution_time(
             query = f"""
                 SELECT
                     COUNT(*) as completed_count,
-                    ROUND(AVG((julianday(completed_at) - julianday(created_at)) * 24), 1) as avg_resolution_hours
+                    ROUND(CAST(AVG(((CAST(completed_at AS DATE) - CAST(created_at AS DATE))) * 24) AS NUMERIC), 1) as avg_resolution_hours
                 FROM actions
                 WHERE {where_str}
             """
@@ -853,27 +853,27 @@ async def get_category_performance(
         if accessible_stores is not None:
             if store_id:
                 await verify_store_access(store_id, current_user)
-                where_clauses.append("s.store_id = ?")
+                where_clauses.append("s.store_id = %s")
                 params.append(store_id)
             else:
                 if len(accessible_stores) == 1:
-                    where_clauses.append("s.store_id = ?")
+                    where_clauses.append("s.store_id = %s")
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join(['%s'] * len(accessible_stores))
                     where_clauses.append(f"s.store_id IN ({placeholders})")
                     params.extend(accessible_stores)
         else:
             if store_id:
-                where_clauses.append("s.store_id = ?")
+                where_clauses.append("s.store_id = %s")
                 params.append(store_id)
 
         if from_date:
-            where_clauses.append("DATE(s.timestamp, 'localtime') >= ?")
+            where_clauses.append("DATE(s.timestamp) >= %s")
             params.append(from_date)
 
         if to_date:
-            where_clauses.append("DATE(s.timestamp, 'localtime') <= ?")
+            where_clauses.append("DATE(s.timestamp) <= %s")
             params.append(to_date)
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
@@ -883,11 +883,10 @@ async def get_category_performance(
                 s.category,
                 COUNT(DISTINCT s.scan_id) as total_scans,
                 SUM(s.total_violations) as violations,
-                ROUND(
+                ROUND(CAST(
                     CAST(SUM(CASE WHEN s.total_violations = 0 THEN 1 ELSE 0 END) AS FLOAT) /
-                    COUNT(DISTINCT s.scan_id) * 100,
-                    1
-                ) as compliance,
+                    COUNT(DISTINCT s.scan_id) * 100
+                AS NUMERIC), 1) as compliance,
                 COUNT(DISTINCT a.action_id) as actions
             FROM scans s
             LEFT JOIN actions a ON s.scan_id = a.scan_id
@@ -944,27 +943,27 @@ async def get_aisle_performance(
         if accessible_stores is not None:
             if store_id:
                 await verify_store_access(store_id, current_user)
-                where_clauses.append("s.store_id = ?")
+                where_clauses.append("s.store_id = %s")
                 params.append(store_id)
             else:
                 if len(accessible_stores) == 1:
-                    where_clauses.append("s.store_id = ?")
+                    where_clauses.append("s.store_id = %s")
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join(['%s'] * len(accessible_stores))
                     where_clauses.append(f"s.store_id IN ({placeholders})")
                     params.extend(accessible_stores)
         else:
             if store_id:
-                where_clauses.append("s.store_id = ?")
+                where_clauses.append("s.store_id = %s")
                 params.append(store_id)
 
         if from_date:
-            where_clauses.append("DATE(s.timestamp, 'localtime') >= ?")
+            where_clauses.append("DATE(s.timestamp) >= %s")
             params.append(from_date)
 
         if to_date:
-            where_clauses.append("DATE(s.timestamp, 'localtime') <= ?")
+            where_clauses.append("DATE(s.timestamp) <= %s")
             params.append(to_date)
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
@@ -974,11 +973,10 @@ async def get_aisle_performance(
                 s.aisle,
                 COUNT(DISTINCT s.scan_id) as total_scans,
                 SUM(s.total_violations) as violations,
-                ROUND(
+                ROUND(CAST(
                     CAST(SUM(CASE WHEN s.total_violations = 0 THEN 1 ELSE 0 END) AS FLOAT) /
-                    COUNT(DISTINCT s.scan_id) * 100,
-                    1
-                ) as compliance,
+                    COUNT(DISTINCT s.scan_id) * 100
+                AS NUMERIC), 1) as compliance,
                 COUNT(DISTINCT a.action_id) as actions,
                 SUM(CASE WHEN a.status IN ('OPEN', 'IN_PROGRESS') THEN 1 ELSE 0 END) as pending_actions
             FROM scans s
@@ -1035,26 +1033,26 @@ async def get_scan_quality_trends(
         if accessible_stores is not None:
             if store_id:
                 await verify_store_access(store_id, current_user)
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
             else:
                 if len(accessible_stores) == 1:
-                    where_clauses.append("store_id = ?")
+                    where_clauses.append("store_id = %s")
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join(['%s'] * len(accessible_stores))
                     where_clauses.append(f"store_id IN ({placeholders})")
                     params.extend(accessible_stores)
         else:
             if store_id:
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
 
         query = f"""
             SELECT
-                DATE(timestamp, 'localtime') as date,
+                DATE(timestamp) as date,
                 COUNT(*) as total_scans,
                 SUM(CASE WHEN quality_status = 'GOOD' THEN 1 ELSE 0 END) as high_quality,
                 SUM(CASE WHEN quality_status = 'FAIR' THEN 1 ELSE 0 END) as medium_quality,
@@ -1068,8 +1066,8 @@ async def get_scan_quality_trends(
                     END
                 ), 1) as avg_quality_score
             FROM scans
-            WHERE DATE(timestamp, 'localtime') >= DATE('now', '-' || ? || ' days') {where_str}
-            GROUP BY DATE(timestamp, 'localtime')
+            WHERE DATE(timestamp) >= CURRENT_DATE - INTERVAL '1 day' * %s {where_str}
+            GROUP BY DATE(timestamp)
             ORDER BY date ASC
         """
 
@@ -1111,27 +1109,27 @@ async def get_violation_breakdown(
         if accessible_stores is not None:
             if store_id:
                 await verify_store_access(store_id, current_user)
-                where_clauses.append("s.store_id = ?")
+                where_clauses.append("s.store_id = %s")
                 params.append(store_id)
             else:
                 if len(accessible_stores) == 1:
-                    where_clauses.append("s.store_id = ?")
+                    where_clauses.append("s.store_id = %s")
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join(['%s'] * len(accessible_stores))
                     where_clauses.append(f"s.store_id IN ({placeholders})")
                     params.extend(accessible_stores)
         else:
             if store_id:
-                where_clauses.append("s.store_id = ?")
+                where_clauses.append("s.store_id = %s")
                 params.append(store_id)
 
         if from_date:
-            where_clauses.append("DATE(s.timestamp, 'localtime') >= ?")
+            where_clauses.append("DATE(s.timestamp) >= %s")
             params.append(from_date)
 
         if to_date:
-            where_clauses.append("DATE(s.timestamp, 'localtime') <= ?")
+            where_clauses.append("DATE(s.timestamp) <= %s")
             params.append(to_date)
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
@@ -1147,7 +1145,7 @@ async def get_violation_breakdown(
             SELECT
                 {group_field} as group_key,
                 COUNT(*) as count,
-                ROUND(COUNT(*) * 100.0 / SUM(COUNT(*)) OVER (), 1) as percentage
+                ROUND(CAST(COUNT(*) * 100.0 / SUM(COUNT(*)) OVER () AS NUMERIC), 1) as percentage
             FROM violations v
             JOIN scans s ON v.scan_id = s.scan_id
             WHERE v.status = 'OPEN' {where_str}
@@ -1202,14 +1200,14 @@ async def get_time_comparison(
         if accessible_stores is not None:
             if store_id:
                 await verify_store_access(store_id, current_user)
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
             else:
                 if len(accessible_stores) == 1:
-                    where_clauses.append("store_id = ?")
+                    where_clauses.append("store_id = %s")
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join(['%s'] * len(accessible_stores))
                     where_clauses.append(f"store_id IN ({placeholders})")
                     params.extend(accessible_stores)
 
@@ -1218,41 +1216,54 @@ async def get_time_comparison(
         if metric == "actions":
             query = f"""
                 SELECT
-                    SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-7 days') THEN 1 ELSE 0 END) as current_week,
-                    SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-14 days') AND DATE(created_at, 'localtime') < DATE('now', '-7 days') THEN 1 ELSE 0 END) as previous_week,
-                    SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-30 days') THEN 1 ELSE 0 END) as current_month,
-                    SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-60 days') AND DATE(created_at, 'localtime') < DATE('now', '-30 days') THEN 1 ELSE 0 END) as previous_month
+                    SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '7 days' THEN 1 ELSE 0 END) as current_week,
+                    SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '7 days' THEN 1 ELSE 0 END) as previous_week,
+                    SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '30 days' THEN 1 ELSE 0 END) as current_month,
+                    SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '30 days' THEN 1 ELSE 0 END) as previous_month
                 FROM actions
                 WHERE 1=1 {where_str}
             """
         elif metric == "compliance":
-            # Need to join with scans
+            # Calculate overall compliance as percentage of all completed actions (matching restock/planogram logic)
+            # This aggregates both restock and planogram compliance
             query = f"""
                 SELECT
-                    ROUND(AVG(CASE WHEN DATE(s.timestamp, 'localtime') >= DATE('now', '-7 days') THEN CASE WHEN s.total_violations = 0 THEN 100 ELSE 0 END END), 1) as current_week,
-                    ROUND(AVG(CASE WHEN DATE(s.timestamp, 'localtime') >= DATE('now', '-14 days') AND DATE(s.timestamp, 'localtime') < DATE('now', '-7 days') THEN CASE WHEN s.total_violations = 0 THEN 100 ELSE 0 END END), 1) as previous_week,
-                    ROUND(AVG(CASE WHEN DATE(s.timestamp, 'localtime') >= DATE('now', '-30 days') THEN CASE WHEN s.total_violations = 0 THEN 100 ELSE 0 END END), 1) as current_month,
-                    ROUND(AVG(CASE WHEN DATE(s.timestamp, 'localtime') >= DATE('now', '-60 days') AND DATE(s.timestamp, 'localtime') < DATE('now', '-30 days') THEN CASE WHEN s.total_violations = 0 THEN 100 ELSE 0 END END), 1) as previous_month
-                FROM scans s
-                WHERE 1=1 {where_str.replace('store_id', 's.store_id')}
+                    ROUND(CAST(
+                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '7 days' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '7 days' THEN 1 ELSE 0 END), 0)
+                    AS NUMERIC), 1) as current_week,
+                    ROUND(CAST(
+                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '7 days' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '7 days' THEN 1 ELSE 0 END), 0)
+                    AS NUMERIC), 1) as previous_week,
+                    ROUND(CAST(
+                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '30 days' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '30 days' THEN 1 ELSE 0 END), 0)
+                    AS NUMERIC), 1) as current_month,
+                    ROUND(CAST(
+                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '30 days' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '30 days' THEN 1 ELSE 0 END), 0)
+                    AS NUMERIC), 1) as previous_month
+                FROM actions
+                WHERE 1=1 {where_str}
             """
         elif metric == "violations":
             query = f"""
                 SELECT
-                    SUM(CASE WHEN DATE(s.timestamp, 'localtime') >= DATE('now', '-7 days') THEN s.total_violations ELSE 0 END) as current_week,
-                    SUM(CASE WHEN DATE(s.timestamp, 'localtime') >= DATE('now', '-14 days') AND DATE(s.timestamp, 'localtime') < DATE('now', '-7 days') THEN s.total_violations ELSE 0 END) as previous_week,
-                    SUM(CASE WHEN DATE(s.timestamp, 'localtime') >= DATE('now', '-30 days') THEN s.total_violations ELSE 0 END) as current_month,
-                    SUM(CASE WHEN DATE(s.timestamp, 'localtime') >= DATE('now', '-60 days') AND DATE(s.timestamp, 'localtime') < DATE('now', '-30 days') THEN s.total_violations ELSE 0 END) as previous_month
+                    SUM(CASE WHEN DATE(s.timestamp) >= CURRENT_DATE - INTERVAL '7 days' THEN s.total_violations ELSE 0 END) as current_week,
+                    SUM(CASE WHEN DATE(s.timestamp) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(s.timestamp) < CURRENT_DATE - INTERVAL '7 days' THEN s.total_violations ELSE 0 END) as previous_week,
+                    SUM(CASE WHEN DATE(s.timestamp) >= CURRENT_DATE - INTERVAL '30 days' THEN s.total_violations ELSE 0 END) as current_month,
+                    SUM(CASE WHEN DATE(s.timestamp) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(s.timestamp) < CURRENT_DATE - INTERVAL '30 days' THEN s.total_violations ELSE 0 END) as previous_month
                 FROM scans s
                 WHERE 1=1 {where_str.replace('store_id', 's.store_id')}
             """
         elif metric == "resolution_time":
             query = f"""
                 SELECT
-                    ROUND(AVG(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-7 days') AND status = 'DONE' THEN (julianday(completed_at) - julianday(created_at)) * 24 END), 1) as current_week,
-                    ROUND(AVG(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-14 days') AND DATE(created_at, 'localtime') < DATE('now', '-7 days') AND status = 'DONE' THEN (julianday(completed_at) - julianday(created_at)) * 24 END), 1) as previous_week,
-                    ROUND(AVG(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-30 days') AND status = 'DONE' THEN (julianday(completed_at) - julianday(created_at)) * 24 END), 1) as current_month,
-                    ROUND(AVG(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-60 days') AND DATE(created_at, 'localtime') < DATE('now', '-30 days') AND status = 'DONE' THEN (julianday(completed_at) - julianday(created_at)) * 24 END), 1) as previous_month
+                    ROUND(CAST(AVG(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '7 days' AND status = 'DONE' THEN ((CAST(completed_at AS DATE) - CAST(created_at AS DATE))) * 24 END) AS NUMERIC), 1) as current_week,
+                    ROUND(CAST(AVG(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '7 days' AND status = 'DONE' THEN ((CAST(completed_at AS DATE) - CAST(created_at AS DATE))) * 24 END) AS NUMERIC), 1) as previous_week,
+                    ROUND(CAST(AVG(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '30 days' AND status = 'DONE' THEN ((CAST(completed_at AS DATE) - CAST(created_at AS DATE))) * 24 END) AS NUMERIC), 1) as current_month,
+                    ROUND(CAST(AVG(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '30 days' AND status = 'DONE' THEN ((CAST(completed_at AS DATE) - CAST(created_at AS DATE))) * 24 END) AS NUMERIC), 1) as previous_month
                 FROM actions
                 WHERE 1=1 {where_str}
             """
@@ -1260,26 +1271,22 @@ async def get_time_comparison(
             # Calculate restock compliance as percentage of completed RESTOCK actions
             query = f"""
                 SELECT
-                    ROUND(
-                        CAST(SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-7 days') AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-7 days') AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0),
-                        1
-                    ) as current_week,
-                    ROUND(
-                        CAST(SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-14 days') AND DATE(created_at, 'localtime') < DATE('now', '-7 days') AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-14 days') AND DATE(created_at, 'localtime') < DATE('now', '-7 days') AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0),
-                        1
-                    ) as previous_week,
-                    ROUND(
-                        CAST(SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-30 days') AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-30 days') AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0),
-                        1
-                    ) as current_month,
-                    ROUND(
-                        CAST(SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-60 days') AND DATE(created_at, 'localtime') < DATE('now', '-30 days') AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-60 days') AND DATE(created_at, 'localtime') < DATE('now', '-30 days') AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0),
-                        1
-                    ) as previous_month
+                    ROUND(CAST(
+                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '7 days' AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '7 days' AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0)
+                    AS NUMERIC), 1) as current_week,
+                    ROUND(CAST(
+                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '7 days' AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '7 days' AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0)
+                    AS NUMERIC), 1) as previous_week,
+                    ROUND(CAST(
+                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '30 days' AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '30 days' AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0)
+                    AS NUMERIC), 1) as current_month,
+                    ROUND(CAST(
+                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '30 days' AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '30 days' AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0)
+                    AS NUMERIC), 1) as previous_month
                 FROM actions
                 WHERE 1=1 {where_str}
             """
@@ -1287,26 +1294,22 @@ async def get_time_comparison(
             # Calculate planogram compliance as percentage of completed planogram actions (MOVE, REPOSITION, REMOVE_OR_RELOCATE, ADD_FACINGS)
             query = f"""
                 SELECT
-                    ROUND(
-                        CAST(SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-7 days') AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-7 days') AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0),
-                        1
-                    ) as current_week,
-                    ROUND(
-                        CAST(SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-14 days') AND DATE(created_at, 'localtime') < DATE('now', '-7 days') AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-14 days') AND DATE(created_at, 'localtime') < DATE('now', '-7 days') AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0),
-                        1
-                    ) as previous_week,
-                    ROUND(
-                        CAST(SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-30 days') AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-30 days') AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0),
-                        1
-                    ) as current_month,
-                    ROUND(
-                        CAST(SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-60 days') AND DATE(created_at, 'localtime') < DATE('now', '-30 days') AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at, 'localtime') >= DATE('now', '-60 days') AND DATE(created_at, 'localtime') < DATE('now', '-30 days') AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0),
-                        1
-                    ) as previous_month
+                    ROUND(CAST(
+                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '7 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '7 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0)
+                    AS NUMERIC), 1) as current_week,
+                    ROUND(CAST(
+                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '7 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '7 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0)
+                    AS NUMERIC), 1) as previous_week,
+                    ROUND(CAST(
+                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '30 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '30 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0)
+                    AS NUMERIC), 1) as current_month,
+                    ROUND(CAST(
+                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '30 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '30 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0)
+                    AS NUMERIC), 1) as previous_month
                 FROM actions
                 WHERE 1=1 {where_str}
             """
@@ -1368,27 +1371,27 @@ async def get_staff_productivity(
         if accessible_stores is not None:
             if store_id:
                 await verify_store_access(store_id, current_user)
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
             else:
                 if len(accessible_stores) == 1:
-                    where_clauses.append("store_id = ?")
+                    where_clauses.append("store_id = %s")
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join(['%s'] * len(accessible_stores))
                     where_clauses.append(f"store_id IN ({placeholders})")
                     params.extend(accessible_stores)
         else:
             if store_id:
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
 
         if from_date:
-            where_clauses.append("DATE(completed_at) >= ?")
+            where_clauses.append("DATE(completed_at) >= %s")
             params.append(from_date)
 
         if to_date:
-            where_clauses.append("DATE(completed_at) <= ?")
+            where_clauses.append("DATE(completed_at) <= %s")
             params.append(to_date)
 
         where_str = " AND ".join(where_clauses)
@@ -1397,7 +1400,7 @@ async def get_staff_productivity(
             SELECT
                 completed_by as user_id,
                 COUNT(*) as completed_actions,
-                ROUND(AVG((julianday(completed_at) - julianday(created_at)) * 24), 1) as avg_resolution_hours
+                ROUND(CAST(AVG(((CAST(completed_at AS DATE) - CAST(created_at AS DATE))) * 24) AS NUMERIC), 1) as avg_resolution_hours
             FROM actions
             WHERE {where_str}
             GROUP BY completed_by
@@ -1444,27 +1447,27 @@ async def get_inventory_efficiency(
         if accessible_stores is not None:
             if store_id:
                 await verify_store_access(store_id, current_user)
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
             else:
                 if len(accessible_stores) == 1:
-                    where_clauses.append("store_id = ?")
+                    where_clauses.append("store_id = %s")
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join(['%s'] * len(accessible_stores))
                     where_clauses.append(f"store_id IN ({placeholders})")
                     params.extend(accessible_stores)
         else:
             if store_id:
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
 
         if from_date:
-            where_clauses.append("DATE(created_at, 'localtime') >= ?")
+            where_clauses.append("DATE(created_at) >= %s")
             params.append(from_date)
 
         if to_date:
-            where_clauses.append("DATE(created_at, 'localtime') <= ?")
+            where_clauses.append("DATE(created_at) <= %s")
             params.append(to_date)
 
         where_str = " AND ".join(where_clauses)
@@ -1473,7 +1476,7 @@ async def get_inventory_efficiency(
             SELECT
                 COUNT(*) as total_restock_actions,
                 SUM(CASE WHEN status = 'DONE' THEN 1 ELSE 0 END) as completed_restock_actions,
-                ROUND(AVG(CASE WHEN qty_estimate IS NOT NULL THEN qty_estimate ELSE 0 END), 1) as avg_qty_estimate
+                ROUND(CAST(AVG(CASE WHEN qty_estimate IS NOT NULL THEN qty_estimate ELSE 0 END) AS NUMERIC), 1) as avg_qty_estimate
             FROM actions
             WHERE {where_str}
         """
@@ -1522,47 +1525,41 @@ async def get_regional_benchmarks(
     """
     try:
         where_clauses_scans = []
-        where_clauses_actions = []
         params = []
 
         # Filter by accessible stores for regional calculation
         accessible_stores = current_user.get_accessible_stores()
         if accessible_stores is not None and len(accessible_stores) > 0:
-            placeholders = ','.join('?' * len(accessible_stores))
+            placeholders = ','.join(['%s'] * len(accessible_stores))
             where_clauses_scans.append(f"s.store_id IN ({placeholders})")
-            where_clauses_actions.append(f"a.store_id IN ({placeholders})")
             params.extend(accessible_stores)
 
         if from_date:
-            where_clauses_scans.append("DATE(s.timestamp, 'localtime') >= ?")
-            where_clauses_actions.append("DATE(a.created_at, 'localtime') >= ?")
+            where_clauses_scans.append("DATE(s.timestamp) >= %s")
             params.append(from_date)
 
         if to_date:
-            where_clauses_scans.append("DATE(s.timestamp, 'localtime') <= ?")
-            where_clauses_actions.append("DATE(a.created_at, 'localtime') <= ?")
+            where_clauses_scans.append("DATE(s.timestamp) <= %s")
             params.append(to_date)
 
         where_str_scans = " AND " + " AND ".join(where_clauses_scans) if where_clauses_scans else ""
-        where_str_actions = " AND " + " AND ".join(where_clauses_actions) if where_clauses_actions else ""
 
         # Get regional averages
         # IMPORTANT: Use scan-level compliance (% of scans with ALL actions done)
         # This matches the dashboard KPI calculation
         regional_query = f"""
             SELECT
-                ROUND(
+                ROUND(CAST(
                     (COUNT(DISTINCT CASE
                         WHEN (SELECT COUNT(*) FROM actions a
                               WHERE a.scan_id = s.scan_id
                               AND a.status IN ('OPEN', 'IN_PROGRESS')) = 0
                         THEN s.scan_id
-                    END) * 100.0) / NULLIF(COUNT(DISTINCT s.scan_id), 0),
-                    1
-                ) as regional_compliance,
-                ROUND(AVG(CASE WHEN a.status = 'DONE' THEN 100 ELSE 0 END), 1) as regional_completion_rate,
-                ROUND(AVG(CASE WHEN a.status = 'DONE' AND a.completed_at IS NOT NULL
-                    THEN (julianday(a.completed_at) - julianday(a.created_at)) * 24 END), 1) as regional_resolution_time
+                    END) * 100.0) / NULLIF(COUNT(DISTINCT s.scan_id), 0)
+                AS NUMERIC), 1) as regional_compliance,
+                ROUND(CAST(AVG(CASE WHEN a.status = 'DONE' THEN 100 ELSE 0 END) AS NUMERIC), 1) as regional_completion_rate,
+                ROUND(CAST(AVG(CASE WHEN a.status = 'DONE' AND a.completed_at IS NOT NULL
+                    THEN ((CAST(a.completed_at AS DATE) - CAST(a.created_at AS DATE))) * 24 END) AS NUMERIC), 1) as regional_resolution_time
             FROM scans s
             LEFT JOIN actions a ON s.scan_id = a.scan_id
             WHERE 1=1 {where_str_scans}
@@ -1581,38 +1578,33 @@ async def get_regional_benchmarks(
             await verify_store_access(store_id, current_user)
 
             store_params = [store_id]
-            store_where_scans = ["s.store_id = ?"]
-            store_where_actions = ["a.store_id = ?"]
+            store_where_scans = ["s.store_id = %s"]
 
             if from_date:
-                store_where_scans.append("DATE(s.timestamp, 'localtime') >= ?")
-                store_where_actions.append("DATE(a.created_at, 'localtime') >= ?")
+                store_where_scans.append("DATE(s.timestamp) >= %s")
                 store_params.append(from_date)
 
             if to_date:
-                store_where_scans.append("DATE(s.timestamp, 'localtime') <= ?")
-                store_where_actions.append("DATE(a.created_at, 'localtime') <= ?")
+                store_where_scans.append("DATE(s.timestamp) <= %s")
                 store_params.append(to_date)
 
             store_where_str_scans = " AND ".join(store_where_scans)
-            store_where_str_actions = " AND ".join(store_where_actions)
 
             # IMPORTANT: Use scan-level compliance (% of scans with ALL actions done)
             # This matches the dashboard KPI calculation
             store_query = f"""
                 SELECT
-                    ROUND(
+                    ROUND(CAST(
                         (COUNT(DISTINCT CASE
                             WHEN (SELECT COUNT(*) FROM actions a2
                                   WHERE a2.scan_id = s.scan_id
                                   AND a2.status IN ('OPEN', 'IN_PROGRESS')) = 0
                             THEN s.scan_id
-                        END) * 100.0) / NULLIF(COUNT(DISTINCT s.scan_id), 0),
-                        1
-                    ) as store_compliance,
-                    ROUND(AVG(CASE WHEN a.status = 'DONE' THEN 100 ELSE 0 END), 1) as store_completion_rate,
-                    ROUND(AVG(CASE WHEN a.status = 'DONE' AND a.completed_at IS NOT NULL
-                        THEN (julianday(a.completed_at) - julianday(a.created_at)) * 24 END), 1) as store_resolution_time
+                        END) * 100.0) / NULLIF(COUNT(DISTINCT s.scan_id), 0)
+                    AS NUMERIC), 1) as store_compliance,
+                    ROUND(CAST(AVG(CASE WHEN a.status = 'DONE' THEN 100 ELSE 0 END) AS NUMERIC), 1) as store_completion_rate,
+                    ROUND(CAST(AVG(CASE WHEN a.status = 'DONE' AND a.completed_at IS NOT NULL
+                        THEN ((CAST(a.completed_at AS DATE) - CAST(a.created_at AS DATE))) * 24 END) AS NUMERIC), 1) as store_resolution_time
                 FROM scans s
                 LEFT JOIN actions a ON s.scan_id = a.scan_id
                 WHERE {store_where_str_scans}

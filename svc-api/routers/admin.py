@@ -39,11 +39,11 @@ async def get_users(
         params = []
 
         if role:
-            where_clauses.append("role = ?")
+            where_clauses.append("role = %s")
             params.append(role)
 
         if store_id:
-            where_clauses.append("store_ids LIKE ?")
+            where_clauses.append("store_ids LIKE %s")
             params.append(f"%{store_id}%")
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
@@ -120,7 +120,7 @@ async def create_user(
         # Insert user
         query = """
             INSERT INTO users (user_id, email, password_hash, name, role, store_ids, is_active)
-            VALUES (?, ?, ?, ?, ?, ?, 1)
+            VALUES (%s, %s, %s, %s, %s, %s, 1)
         """
 
         with db.get_cursor() as cursor:
@@ -166,7 +166,7 @@ async def update_user(
     """
     try:
         # Check if user exists first
-        check_query = "SELECT user_id, role, store_ids FROM users WHERE user_id = ?"
+        check_query = "SELECT user_id, role, store_ids FROM users WHERE user_id = %s"
         existing_user = db.execute_one(check_query, (user_id,))
 
         if not existing_user:
@@ -209,31 +209,31 @@ async def update_user(
         params = []
 
         if email is not None:
-            update_fields.append("email = ?")
+            update_fields.append("email = %s")
             params.append(email)
 
         if password is not None:
             password_hash = hashlib.sha256(password.encode()).hexdigest()
-            update_fields.append("password_hash = ?")
+            update_fields.append("password_hash = %s")
             params.append(password_hash)
 
         if name is not None:
-            update_fields.append("name = ?")
+            update_fields.append("name = %s")
             params.append(name)
 
         if role is not None:
             valid_roles = ['store_staff', 'store_manager', 'regional_manager']
             if role not in valid_roles:
                 raise HTTPException(status_code=400, detail=f"Invalid role. Must be one of: {valid_roles}")
-            update_fields.append("role = ?")
+            update_fields.append("role = %s")
             params.append(role)
 
         if store_ids is not None:
-            update_fields.append("store_ids = ?")
+            update_fields.append("store_ids = %s")
             params.append(store_ids)
 
         if is_active is not None:
-            update_fields.append("is_active = ?")
+            update_fields.append("is_active = %s")
             params.append(1 if is_active else 0)
 
         if not update_fields:
@@ -244,11 +244,11 @@ async def update_user(
 
         # Execute update
         params.append(user_id)
-        query = f"UPDATE users SET {', '.join(update_fields)} WHERE user_id = ?"
+        query = f"UPDATE users SET {', '.join(update_fields)} WHERE user_id = %s"
         db.execute_update(query, tuple(params))
 
         # Fetch updated user
-        fetch_query = "SELECT user_id, email, name, role, store_ids, is_active, created_at, updated_at FROM users WHERE user_id = ?"
+        fetch_query = "SELECT user_id, email, name, role, store_ids, is_active, created_at, updated_at FROM users WHERE user_id = %s"
         updated_user = db.execute_one(fetch_query, (user_id,))
 
         # Parse store_ids JSON
@@ -292,7 +292,7 @@ async def delete_user(
             raise HTTPException(status_code=400, detail="Cannot delete your own account")
 
         # Delete user
-        query = "DELETE FROM users WHERE user_id = ?"
+        query = "DELETE FROM users WHERE user_id = %s"
         affected = db.execute_update(query, (user_id,))
 
         if affected == 0:
@@ -334,11 +334,11 @@ async def get_all_stores(
         params = []
 
         if region:
-            where_clauses.append("region = ?")
+            where_clauses.append("region = %s")
             params.append(region)
 
         if is_active is not None:
-            where_clauses.append("is_active = ?")
+            where_clauses.append("is_active = %s")
             params.append(1 if is_active else 0)
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
@@ -393,7 +393,7 @@ async def create_store(
         # Insert store
         query = """
             INSERT INTO stores (store_id, store_name, location, region, is_active)
-            VALUES (?, ?, ?, ?, 1)
+            VALUES (%s, %s, %s, %s, 1)
         """
 
         with db.get_cursor() as cursor:
@@ -435,7 +435,7 @@ async def update_store(
     """
     try:
         # Check if store exists first
-        check_query = "SELECT store_id FROM stores WHERE store_id = ?"
+        check_query = "SELECT store_id FROM stores WHERE store_id = %s"
         existing_store = db.execute_one(check_query, (store_id,))
 
         if not existing_store:
@@ -460,19 +460,19 @@ async def update_store(
         params = []
 
         if store_name is not None:
-            update_fields.append("store_name = ?")
+            update_fields.append("store_name = %s")
             params.append(store_name)
 
         if location is not None:
-            update_fields.append("location = ?")
+            update_fields.append("location = %s")
             params.append(location)
 
         if region is not None:
-            update_fields.append("region = ?")
+            update_fields.append("region = %s")
             params.append(region)
 
         if is_active is not None:
-            update_fields.append("is_active = ?")
+            update_fields.append("is_active = %s")
             params.append(1 if is_active else 0)
 
         if not update_fields:
@@ -483,11 +483,11 @@ async def update_store(
 
         # Execute update
         params.append(store_id)
-        query = f"UPDATE stores SET {', '.join(update_fields)} WHERE store_id = ?"
+        query = f"UPDATE stores SET {', '.join(update_fields)} WHERE store_id = %s"
         db.execute_update(query, tuple(params))
 
         # Fetch updated store
-        fetch_query = "SELECT * FROM stores WHERE store_id = ?"
+        fetch_query = "SELECT * FROM stores WHERE store_id = %s"
         updated_store = db.execute_one(fetch_query, (store_id,))
 
         updated_store['is_active'] = bool(updated_store['is_active'])
@@ -521,7 +521,7 @@ async def delete_store(
             raise HTTPException(status_code=403, detail="Regional Manager role required")
 
         # Soft delete - set is_active to 0
-        query = "UPDATE stores SET is_active = 0 WHERE store_id = ?"
+        query = "UPDATE stores SET is_active = 0 WHERE store_id = %s"
         affected = db.execute_update(query, (store_id,))
 
         if affected == 0:

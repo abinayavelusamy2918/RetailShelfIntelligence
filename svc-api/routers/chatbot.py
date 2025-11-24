@@ -49,11 +49,11 @@ async def chat(
     - Regional comparisons
 
     **Example queries:**
-    - "What is my current compliance score?"
+    - "What is my current compliance score%s"
     - "Show me all high priority pending actions"
-    - "What were my sales yesterday?"
-    - "How does my store compare to regional average?"
-    - "What are my top selling products this week?"
+    - "What were my sales yesterday%s"
+    - "How does my store compare to regional average%s"
+    - "What are my top selling products this week%s"
     """
 
     try:

@@ -644,8 +644,8 @@ export default function Dashboard() {
                   )}
                 </div>
 
-                {/* Action Completion Rate Trend Chart - NOT for store managers */}
-                {completionRateTrends && completionRateTrends.length > 0 && user?.role !== 'store_manager' && (
+                {/* Action Completion Rate Trend Chart - For all managers */}
+                {completionRateTrends && completionRateTrends.length > 0 && (
                   <div className="card chart-card chart-card-full">
                     <h3 className="chart-title">Action Completion Rate Trends (Last 7 Days)</h3>
                     <Suspense fallback={<ChartLoader />}>

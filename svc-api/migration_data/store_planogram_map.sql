@@ -1,0 +1,1 @@
+INSERT INTO store_planogram_map (id, store_id, category, planogram_id, effective_from, effective_to, created_at) VALUES (21, 'SG001', 'Cereals', 'POG_SG001_CEREALS_V20', '2025-11-17', NULL, '2025-11-17 15:47:41') ON CONFLICT DO NOTHING;

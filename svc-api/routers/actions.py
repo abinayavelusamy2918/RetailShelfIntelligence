@@ -51,33 +51,33 @@ async def get_actions(
             if store_id:
                 # Verify user can access the requested store
                 await verify_store_access(store_id, current_user)
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
             else:
                 # Filter to user's accessible stores
                 if len(accessible_stores) == 1:
-                    where_clauses.append("store_id = ?")
+                    where_clauses.append("store_id = %s")
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join('%s' * len(accessible_stores))
                     where_clauses.append(f"store_id IN ({placeholders})")
                     params.extend(accessible_stores)
         else:
             # Regional manager - can access all stores
             if store_id:
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
 
         if status:
-            where_clauses.append("status = ?")
+            where_clauses.append("status = %s")
             params.append(status)
 
         if action_type:
-            where_clauses.append("action_type = ?")
+            where_clauses.append("action_type = %s")
             params.append(action_type)
 
         if priority:
-            where_clauses.append("priority = ?")
+            where_clauses.append("priority = %s")
             params.append(priority)
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
@@ -93,7 +93,7 @@ async def get_actions(
             FROM actions
             WHERE 1=1 {where_str}
             ORDER BY created_at DESC
-            LIMIT ? OFFSET ?
+            LIMIT %s OFFSET %s
         """
         params.extend([limit, offset])
         actions = db.execute_query(query, tuple(params))
@@ -124,14 +124,14 @@ async def update_action(
     """Update action status"""
     try:
         # Check if action exists and verify access
-        check_query = "SELECT action_id, store_id FROM actions WHERE action_id = ?"
+        check_query = "SELECT action_id, store_id FROM actions WHERE action_id = %s"
         existing = db.execute_one(check_query, (action_id,))
 
         if not existing:
             raise HTTPException(status_code=404, detail="Action not found")
 
         # Verify user can access this action's store
-        await verify_store_access(current_user, existing['store_id'])
+        await verify_store_access(existing['store_id'], current_user)
 
         update_fields = []
         params = []
@@ -141,15 +141,15 @@ async def update_action(
         completed_by = update_data.get('completed_by')
 
         if status:
-            update_fields.append("status = ?")
+            update_fields.append("status = %s")
             params.append(status)
 
             if status == "DONE":
-                update_fields.append("completed_at = ?")
+                update_fields.append("completed_at = %s")
                 params.append(now_sgt_iso())
 
                 if completed_by:
-                    update_fields.append("completed_by = ?")
+                    update_fields.append("completed_by = %s")
                     params.append(completed_by)
 
         if not update_fields:
@@ -159,7 +159,7 @@ async def update_action(
         update_query = f"""
             UPDATE actions
             SET {', '.join(update_fields)}
-            WHERE action_id = ?
+            WHERE action_id = %s
         """
 
         with db.get_cursor() as cursor:
@@ -209,41 +209,41 @@ async def get_actions_by_day(
             if store_id:
                 # Verify user can access the requested store
                 await verify_store_access(store_id, current_user)
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
             else:
                 # Filter to user's accessible stores
                 if len(accessible_stores) == 1:
-                    where_clauses.append("store_id = ?")
+                    where_clauses.append("store_id = %s")
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join('%s' * len(accessible_stores))
                     where_clauses.append(f"store_id IN ({placeholders})")
                     params.extend(accessible_stores)
         else:
             # Regional manager - can access all stores
             if store_id:
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
 
         if from_date:
-            where_clauses.append("DATE(created_at) >= ?")
+            where_clauses.append("DATE(created_at) >= %s")
             params.append(from_date)
 
         if to_date:
-            where_clauses.append("DATE(created_at) <= ?")
+            where_clauses.append("DATE(created_at) <= %s")
             params.append(to_date)
 
         if status:
-            where_clauses.append("status = ?")
+            where_clauses.append("status = %s")
             params.append(status)
 
         if action_type:
-            where_clauses.append("action_type = ?")
+            where_clauses.append("action_type = %s")
             params.append(action_type)
 
         if priority:
-            where_clauses.append("priority = ?")
+            where_clauses.append("priority = %s")
             params.append(priority)
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
@@ -276,7 +276,7 @@ async def get_actions_by_day(
             actions_query = f"""
                 SELECT *
                 FROM actions
-                WHERE DATE(created_at) = ? {where_str}
+                WHERE DATE(created_at) = %s {where_str}
                 ORDER BY priority DESC, created_at DESC
             """
             actions_params = [date_str]
@@ -354,33 +354,33 @@ async def get_actions_by_type(
             if store_id:
                 # Verify user can access the requested store
                 await verify_store_access(store_id, current_user)
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
             else:
                 # Filter to user's accessible stores
                 if len(accessible_stores) == 1:
-                    where_clauses.append("store_id = ?")
+                    where_clauses.append("store_id = %s")
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join('%s' * len(accessible_stores))
                     where_clauses.append(f"store_id IN ({placeholders})")
                     params.extend(accessible_stores)
         else:
             # Regional manager - can access all stores
             if store_id:
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(store_id)
 
         if from_date:
-            where_clauses.append("DATE(created_at) >= ?")
+            where_clauses.append("DATE(created_at) >= %s")
             params.append(from_date)
 
         if to_date:
-            where_clauses.append("DATE(created_at) <= ?")
+            where_clauses.append("DATE(created_at) <= %s")
             params.append(to_date)
 
         if status:
-            where_clauses.append("status = ?")
+            where_clauses.append("status = %s")
             params.append(status)
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
@@ -442,29 +442,29 @@ async def get_compliance_metrics(
             if store_id:
                 # Verify user can access the requested store
                 await verify_store_access(store_id, current_user)
-                where_clauses.append("s.store_id = ?")
+                where_clauses.append("s.store_id = %s")
                 params.append(store_id)
             else:
                 # Filter to user's accessible stores
                 if len(accessible_stores) == 1:
-                    where_clauses.append("s.store_id = ?")
+                    where_clauses.append("s.store_id = %s")
                     params.append(accessible_stores[0])
                 else:
-                    placeholders = ','.join('?' * len(accessible_stores))
+                    placeholders = ','.join('%s' * len(accessible_stores))
                     where_clauses.append(f"s.store_id IN ({placeholders})")
                     params.extend(accessible_stores)
         else:
             # Regional manager - can access all stores
             if store_id:
-                where_clauses.append("s.store_id = ?")
+                where_clauses.append("s.store_id = %s")
                 params.append(store_id)
 
         if from_date:
-            where_clauses.append("DATE(s.timestamp) >= ?")
+            where_clauses.append("DATE(s.timestamp) >= %s")
             params.append(from_date)
 
         if to_date:
-            where_clauses.append("DATE(s.timestamp) <= ?")
+            where_clauses.append("DATE(s.timestamp) <= %s")
             params.append(to_date)
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
@@ -620,7 +620,7 @@ async def create_action(
                 action_id, scan_id, store_id, aisle, action_type, priority, status,
                 sku_id, slot_id, description, details, qty_estimate, needed,
                 from_slot, to_slot, due_by, completed_at, completed_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """
 
         with db.get_cursor() as cursor:

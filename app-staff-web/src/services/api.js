@@ -1,6 +1,8 @@
 import axios from 'axios';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+console.log('[API CONFIG] VITE_API_URL:', import.meta.env.VITE_API_URL);
+console.log('[API CONFIG] Using API_BASE_URL:', API_BASE_URL);
 // METADATA_URL removed - all endpoints now in API_BASE_URL (svc-meta merged into svc-api)
 
 const api = axios.create({

@@ -38,16 +38,16 @@ async def get_products(
     params = []
 
     if sku_id:
-        query += f" AND sku_id = ?"
+        query += f" AND sku_id = %s"
         params.append(sku_id)
     if category:
-        query += f" AND category = ?"
+        query += f" AND category = %s"
         params.append(category.value)
     if brand:
-        query += f" AND brand = ?"
+        query += f" AND brand = %s"
         params.append(brand)
     if is_top_sku is not None:
-        query += f" AND is_top_sku = ?"
+        query += f" AND is_top_sku = %s"
         params.append(1 if is_top_sku else 0)
 
     query += " ORDER BY sku_id"
@@ -64,7 +64,7 @@ async def create_product(product: ProductCreate, db: Database = Depends(get_db))
     """Create a new product"""
     query = """
         INSERT INTO products (sku_id, name, brand, category, pack_size, barcode, is_top_sku)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT(sku_id) DO UPDATE SET
             name = excluded.name,
             brand = excluded.brand,
@@ -78,7 +78,7 @@ async def create_product(product: ProductCreate, db: Database = Depends(get_db))
             product.sku_id, product.name, product.brand, product.category.value,
             product.pack_size, product.barcode, 1 if product.is_top_sku else 0
         ))
-        cursor.execute("SELECT * FROM products WHERE sku_id = ?", (product.sku_id,))
+        cursor.execute("SELECT * FROM products WHERE sku_id = %s", (product.sku_id,))
         result = dict(cursor.fetchone())
         result['is_top_sku'] = bool(result['is_top_sku'])
         return result
@@ -110,12 +110,12 @@ async def bulk_upload_products(file: UploadFile = File(...), db: Database = Depe
                 is_top_sku = row.get('is_top_sku', 'false').lower() in ['true', '1', 'yes']
 
                 with db.get_cursor() as cursor:
-                    cursor.execute("SELECT sku_id FROM products WHERE sku_id = ?", (row['sku_id'],))
+                    cursor.execute("SELECT sku_id FROM products WHERE sku_id = %s", (row['sku_id'],))
                     exists = cursor.fetchone() is not None
 
                     cursor.execute("""
                         INSERT OR REPLACE INTO products (sku_id, name, brand, category, pack_size, barcode, is_top_sku)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
                     """, (
                         row['sku_id'], row['name'], row['brand'], row['category'],
                         row.get('pack_size'), row.get('barcode'), 1 if is_top_sku else 0
@@ -145,14 +145,14 @@ async def create_shelf(shelf: ShelfCreate, db: Database = Depends(get_db)):
     """Create a new shelf"""
     query = """
         INSERT INTO shelves (shelf_id, category, aisle, rows, columns, width_cm, height_cm)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
     """
     with db.get_cursor() as cursor:
         cursor.execute(query, (
             shelf.shelf_id, shelf.category.value, shelf.aisle,
             shelf.rows, shelf.columns, shelf.width_cm, shelf.height_cm
         ))
-        cursor.execute("SELECT * FROM shelves WHERE shelf_id = ?", (shelf.shelf_id,))
+        cursor.execute("SELECT * FROM shelves WHERE shelf_id = %s", (shelf.shelf_id,))
         return dict(cursor.fetchone())
 
 
@@ -163,7 +163,7 @@ async def create_shelf(shelf: ShelfCreate, db: Database = Depends(get_db)):
 @router.get("/planograms/{planogram_id}", response_model=Planogram)
 async def get_planogram(planogram_id: str, db: Database = Depends(get_db)):
     """Get planogram by ID"""
-    query = "SELECT * FROM planograms WHERE planogram_id = ?"
+    query = "SELECT * FROM planograms WHERE planogram_id = %s"
     result = db.execute_one(query, (planogram_id,))
 
     if not result:
@@ -176,7 +176,7 @@ async def get_planogram(planogram_id: str, db: Database = Depends(get_db)):
 @router.post("/planograms", response_model=Planogram, status_code=201)
 async def create_planogram(planogram: PlanogramCreate, db: Database = Depends(get_db)):
     """Create a new planogram"""
-    shelf_query = "SELECT shelf_id FROM shelves WHERE shelf_id = ?"
+    shelf_query = "SELECT shelf_id FROM shelves WHERE shelf_id = %s"
     shelf = db.execute_one(shelf_query, (planogram.shelf_id,))
     if not shelf:
         raise HTTPException(status_code=404, detail=f"Shelf '{planogram.shelf_id}' not found")
@@ -185,14 +185,14 @@ async def create_planogram(planogram: PlanogramCreate, db: Database = Depends(ge
 
     query = """
         INSERT OR REPLACE INTO planograms (planogram_id, shelf_id, rows, columns, slots)
-        VALUES (?, ?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s, %s)
     """
     with db.get_cursor() as cursor:
         cursor.execute(query, (
             planogram.planogram_id, planogram.shelf_id,
             planogram.rows, planogram.columns, slots_json
         ))
-        cursor.execute("SELECT * FROM planograms WHERE planogram_id = ?", (planogram.planogram_id,))
+        cursor.execute("SELECT * FROM planograms WHERE planogram_id = %s", (planogram.planogram_id,))
         result = dict(cursor.fetchone())
         result['slots'] = json.loads(result['slots'])
         return result
@@ -216,10 +216,10 @@ async def get_store_planogram(
     query = """
         SELECT store_id, category, planogram_id, effective_from, effective_to
         FROM store_planogram_map
-        WHERE store_id = ?
-          AND category = ?
-          AND effective_from <= ?
-          AND (effective_to IS NULL OR effective_to >= ?)
+        WHERE store_id = %s
+          AND category = %s
+          AND effective_from <= %s
+          AND (effective_to IS NULL OR effective_to >= %s)
         ORDER BY effective_from DESC
         LIMIT 1
     """
@@ -241,14 +241,14 @@ async def create_store_planogram_map(
     db: Database = Depends(get_db)
 ):
     """Create store to planogram mapping"""
-    pog_query = "SELECT planogram_id FROM planograms WHERE planogram_id = ?"
+    pog_query = "SELECT planogram_id FROM planograms WHERE planogram_id = %s"
     pog = db.execute_one(pog_query, (mapping.planogram_id,))
     if not pog:
         raise HTTPException(status_code=404, detail=f"Planogram '{mapping.planogram_id}' not found")
 
     query = """
         INSERT INTO store_planogram_map (store_id, category, planogram_id, effective_from, effective_to)
-        VALUES (?, ?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s, %s)
     """
     with db.get_cursor() as cursor:
         cursor.execute(query, (
@@ -257,7 +257,7 @@ async def create_store_planogram_map(
         ))
         cursor.execute("""
             SELECT * FROM store_planogram_map
-            WHERE store_id = ? AND category = ? AND effective_from = ?
+            WHERE store_id = %s AND category = %s AND effective_from = %s
         """, (mapping.store_id, mapping.category.value, mapping.effective_from))
         return dict(cursor.fetchone())
 
@@ -275,9 +275,9 @@ async def get_store_categories(
     query = """
         SELECT DISTINCT category
         FROM store_planogram_map
-        WHERE store_id = ?
-          AND effective_from <= ?
-          AND (effective_to IS NULL OR effective_to >= ?)
+        WHERE store_id = %s
+          AND effective_from <= %s
+          AND (effective_to IS NULL OR effective_to >= %s)
         ORDER BY category
     """
 
@@ -321,13 +321,13 @@ async def get_store_shelves(
         LEFT JOIN planograms p ON s.shelf_id = p.shelf_id
         LEFT JOIN store_planogram_map spm
             ON p.planogram_id = spm.planogram_id
-            AND spm.store_id = ?
+            AND spm.store_id = %s
         WHERE 1=1
     """
     params = [store_id]
 
     if category:
-        query += " AND s.category = ?"
+        query += " AND s.category = %s"
         params.append(category)
 
     query += " ORDER BY s.category, s.aisle"
@@ -361,13 +361,13 @@ async def get_pricing(
     params = []
 
     if sku_id:
-        query += " AND sku_id = ?"
+        query += " AND sku_id = %s"
         params.append(sku_id)
 
-    query += " AND effective_from <= ?"
+    query += " AND effective_from <= %s"
     params.append(effective_date)
 
-    query += " AND (effective_to IS NULL OR effective_to >= ?)"
+    query += " AND (effective_to IS NULL OR effective_to >= %s)"
     params.append(effective_date)
 
     query += " ORDER BY sku_id, effective_from DESC"
@@ -381,7 +381,7 @@ async def create_pricing(pricing: PricingCreate, db: Database = Depends(get_db))
     """Create pricing entry"""
     query = """
         INSERT INTO pricing (sku_id, price, currency, effective_from, effective_to)
-        VALUES (?, ?, ?, ?, ?)
+        VALUES (%s, %s, %s, %s, %s)
     """
     with db.get_cursor() as cursor:
         cursor.execute(query, (
@@ -389,6 +389,6 @@ async def create_pricing(pricing: PricingCreate, db: Database = Depends(get_db))
             pricing.effective_from, pricing.effective_to
         ))
         cursor.execute("""
-            SELECT * FROM pricing WHERE sku_id = ? AND effective_from = ?
+            SELECT * FROM pricing WHERE sku_id = %s AND effective_from = %s
         """, (pricing.sku_id, pricing.effective_from))
         return dict(cursor.fetchone())

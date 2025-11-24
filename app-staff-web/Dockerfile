@@ -6,14 +6,15 @@ WORKDIR /app
 # Copy package files
 COPY package*.json ./
 
-# Install dependencies
-RUN npm ci --only=production
+# Install ALL dependencies (including dev dependencies like Vite for build)
+RUN npm ci
 
 # Copy source code
 COPY . .
 
-# Build for production
-RUN npm run build
+# Build for production with inline environment variable
+# Vite embeds VITE_* variables at build time
+RUN VITE_API_URL=https://retailshelf-api-660611018126.asia-southeast1.run.app npm run build
 
 # Production stage with nginx
 FROM nginx:alpine

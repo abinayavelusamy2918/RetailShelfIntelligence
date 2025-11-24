@@ -1,0 +1,1 @@
+INSERT INTO inventory_transactions (transaction_id, transaction_type, store_id, warehouse_id, sku_id, quantity_change, quantity_before, quantity_after, reference_id, notes, created_by, created_at) VALUES (1, 'restock', 'SG001', NULL, '13220514', 1, 3, 3, NULL, 'backroom', NULL, '2025-11-17T17:05:04.644163') ON CONFLICT DO NOTHING;

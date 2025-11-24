@@ -14,7 +14,12 @@ import json
 import yaml
 from collections import defaultdict
 import asyncio
+from dotenv import load_dotenv
 from timezone_utils import now_sgt, now_sgt_iso
+from storage_helper import upload_to_gcs, get_gcs_url
+
+# Load environment variables from .env file
+load_dotenv()
 
 # Import models and database
 from models import (
@@ -27,8 +32,27 @@ import mock_db
 # Import authentication middleware
 from auth import get_current_user, verify_store_access, get_store_filter, CurrentUser
 
-# Import database
-from database import init_db, get_db, Database
+# Import database - auto-select SQLite or PostgreSQL based on environment
+USE_CLOUD_SQL = os.getenv('USE_CLOUD_SQL', 'false').lower() == 'true'
+
+if USE_CLOUD_SQL:
+    from database.db_postgres import db, init_db
+    from database.db_postgres import PostgreSQLDatabase as Database
+    print("🐘 Using PostgreSQL (Cloud SQL)")
+else:
+    from database import init_db, get_db as get_db_func, Database
+    db = get_db_func()
+    print("📁 Using SQLite (local)")
+
+# Provide get_db function for dependency injection in routers
+def get_db():
+    """Get database instance - returns PostgreSQL or SQLite based on environment"""
+    return db
+
+# Monkey-patch the database module so routers use the correct database
+import database
+database.get_db = get_db
+database.db = db
 
 # Import POG services
 from services.pog import PlanogramMatcher, RuleEngine
@@ -237,8 +261,13 @@ def get_status():
         "rules_service": "available"
     }
 
-# Create upload directory (relative path)
-UPLOAD_DIR = Path(__file__).parent.parent / "data" / "uploads"
+# Create upload directory (use /tmp for Cloud Run compatibility)
+# For Cloud Run: use /tmp which is ephemeral but writable
+# For local: fallback to data/uploads
+if os.path.exists('/tmp'):
+    UPLOAD_DIR = Path('/tmp/uploads')
+else:
+    UPLOAD_DIR = Path(__file__).parent.parent / "data" / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 class ImageUploadResponse(BaseModel):
@@ -324,12 +353,21 @@ async def upload_image(
         filename = f"{scan_id}_{photos}.{file_extension}"
         file_path = UPLOAD_DIR / filename
 
-        # Save file
+        # Save file locally first
         with open(file_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
 
-        # Log the upload
-        print(f"✅ Image uploaded: {filename} | Store: {store_id} | Category: {photos}")
+        # Upload to Cloud Storage
+        gcs_blob_name = f"scans/{filename}"
+        gcs_url = upload_to_gcs(file_path, gcs_blob_name)
+
+        # Determine image URL (prefer GCS, fallback to local)
+        if gcs_url:
+            image_url = gcs_url
+            print(f"✅ Image uploaded to GCS: {filename} -> {gcs_url}")
+        else:
+            image_url = f"/images/{filename}"
+            print(f"✅ Image uploaded locally: {filename} | Store: {store_id} | Category: {photos}")
 
         # Process image SYNCHRONOUSLY
         print(f"📸 Starting synchronous image processing for scan {scan_id}")
@@ -813,14 +851,14 @@ async def upload_image(
                     quality_hints, total_detections, total_violations, processing_status, shelf_id
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """
-            db.execute_query(scan_insert_query, (
+            db.execute_update(scan_insert_query, (
                 scan_id,
                 store_id,
                 photos,
                 photos,
                 client_dt_sgt.isoformat(),  # Store scan timestamp as SGT
-                f"/images/{filename}",
-                f"/images/{filename}",
+                image_url,  # Use GCS URL if available, otherwise local path
+                image_url,  # Same for thumbnail
                 quality_status.value,
                 json.dumps(quality_metrics.dict()),
                 json.dumps(hints_list),
@@ -865,7 +903,7 @@ async def upload_image(
                     # Get depth_count from detection (default to 1 if not provided)
                     depth_count = getattr(detection, 'depth_count', 1)
 
-                    db.execute_query(detection_insert_query, (
+                    db.execute_update(detection_insert_query, (
                         detection_id,
                         scan_id,
                         detection.sku or 'UNKNOWN',
@@ -923,28 +961,40 @@ async def upload_image(
 
                     # DEDUPLICATION LOGIC
                     # Check if this violation already exists as an open violation within last 24 hours
-                    dedup_check_query = """
-                        SELECT v.violation_id, v.created_at
-                        FROM violations v
-                        JOIN scans s ON v.scan_id = s.scan_id
-                        WHERE s.store_id = ?
-                        AND (s.shelf_id = ? OR ? IS NULL)
-                        AND v.sku_id = ?
-                        AND v.slot_id = ?
-                        AND v.violation_type = ?
-                        AND v.status = 'OPEN'
-                        AND v.created_at >= datetime('now', '-24 hours')
-                        ORDER BY v.created_at DESC
-                        LIMIT 1
-                    """
-                    existing_violation = db.fetch_one(dedup_check_query, (
-                        store_id,
-                        shelf_id,
-                        shelf_id,
-                        violation.sku,
-                        slot_id,
-                        violation.type
-                    ))
+                    # Build query conditionally to avoid PostgreSQL type inference issues with NULL
+                    if shelf_id:
+                        dedup_check_query = """
+                            SELECT v.violation_id, v.created_at
+                            FROM violations v
+                            JOIN scans s ON v.scan_id = s.scan_id
+                            WHERE s.store_id = ?
+                            AND s.shelf_id = ?
+                            AND v.sku_id = ?
+                            AND v.slot_id = ?
+                            AND v.violation_type = ?
+                            AND v.status = 'OPEN'
+                            AND v.created_at >= datetime('now', '-24 hours')
+                            ORDER BY v.created_at DESC
+                            LIMIT 1
+                        """
+                        dedup_params = (store_id, shelf_id, violation.sku, slot_id, violation.type)
+                    else:
+                        dedup_check_query = """
+                            SELECT v.violation_id, v.created_at
+                            FROM violations v
+                            JOIN scans s ON v.scan_id = s.scan_id
+                            WHERE s.store_id = ?
+                            AND v.sku_id = ?
+                            AND v.slot_id = ?
+                            AND v.violation_type = ?
+                            AND v.status = 'OPEN'
+                            AND v.created_at >= datetime('now', '-24 hours')
+                            ORDER BY v.created_at DESC
+                            LIMIT 1
+                        """
+                        dedup_params = (store_id, violation.sku, slot_id, violation.type)
+
+                    existing_violation = db.execute_one(dedup_check_query, dedup_params)
 
                     # Determine status and parent violation
                     violation_status = 'OPEN'
@@ -967,7 +1017,7 @@ async def upload_image(
                             status, parent_violation_id
                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """
-                    db.execute_query(violation_insert_query, (
+                    db.execute_update(violation_insert_query, (
                         violation_id,
                         scan_id,
                         violation.type,
@@ -984,15 +1034,7 @@ async def upload_image(
                     print(f"⚠️  Failed to save violation {idx+1}: {str(viol_err)}")
 
             print(f"✅ Saved {len(final_violations)} violations to database ({open_violation_count} new, {duplicate_violation_count} duplicates)")
-
-            # Update scan record with only OPEN violations count
-            update_scan_violations_query = """
-                UPDATE scans
-                SET total_violations = ?
-                WHERE scan_id = ?
-            """
-            db.execute_query(update_scan_violations_query, (open_violation_count, scan_id))
-            print(f"📊 Updated scan total_violations to {open_violation_count} (excluding {duplicate_violation_count} duplicates)")
+            print(f"📊 Scan total_violations remains {len(final_violations)} (all detected violations, duplicate status tracked separately)")
 
             # Save recommendations
             for idx, recommendation in enumerate(recommendations):
@@ -1005,7 +1047,7 @@ async def upload_image(
                             product_name, action, details
                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """
-                    db.execute_query(recommendation_insert_query, (
+                    db.execute_update(recommendation_insert_query, (
                         recommendation_id,
                         scan_id,
                         recommendation.type,
@@ -1065,7 +1107,7 @@ async def upload_image(
                             from_slot, to_slot, created_at, due_by, completed_at, completed_by
                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """
-                    db.execute_query(action_insert_query, (
+                    db.execute_update(action_insert_query, (
                         action_id,
                         scan_id,
                         store_id,
@@ -1247,6 +1289,18 @@ async def upload_video(
         print(f"   Frame quality score: {video_result['quality_metrics']['composite_score']:.3f}")
         print(f"   Frame index: {video_result['best_frame_index']} @ {video_result['best_frame_timestamp']:.2f}s")
 
+        # Upload extracted frame to Cloud Storage
+        gcs_blob_name = f"scans/{image_filename}"
+        gcs_url = upload_to_gcs(image_path, gcs_blob_name)
+
+        # Determine image URL (prefer GCS, fallback to local)
+        if gcs_url:
+            image_url = gcs_url
+            print(f"✅ Frame uploaded to GCS: {image_filename} -> {gcs_url}")
+        else:
+            image_url = f"/images/{image_filename}"
+            print(f"✅ Frame saved locally: {image_filename}")
+
         # Delete temporary video file
         try:
             video_temp_path.unlink()
@@ -1376,8 +1430,8 @@ async def upload_video(
                 photos,
                 photos,
                 client_dt_sgt.isoformat(),
-                f"/images/{image_filename}",
-                f"/images/{image_filename}",
+                image_url,  # Use GCS URL if available, otherwise local path
+                image_url,  # Same for thumbnail
                 quality_status.value,
                 json.dumps(quality_metrics.dict()),
                 json.dumps(hints_list),
@@ -1441,7 +1495,7 @@ async def upload_video(
                             severity, product_name, brand, details
                         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """
-                    db.execute_query(violation_insert_query, (
+                    db.execute_update(violation_insert_query, (
                         violation_id,
                         scan_id,
                         getattr(violation, 'type', 'UNKNOWN'),

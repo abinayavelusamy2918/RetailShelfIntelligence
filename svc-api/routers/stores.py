@@ -40,20 +40,20 @@ async def get_stores(
         if accessible_stores is not None:
             # User has limited store access
             if len(accessible_stores) == 1:
-                where_clauses.append("store_id = ?")
+                where_clauses.append("store_id = %s")
                 params.append(accessible_stores[0])
             else:
-                placeholders = ','.join('?' * len(accessible_stores))
+                placeholders = ','.join('%s' * len(accessible_stores))
                 where_clauses.append(f"store_id IN ({placeholders})")
                 params.extend(accessible_stores)
         # else: Regional manager can see all stores
 
         if region:
-            where_clauses.append("region = ?")
+            where_clauses.append("region = %s")
             params.append(region)
 
         if is_active is not None:
-            where_clauses.append("is_active = ?")
+            where_clauses.append("is_active = %s")
             params.append(1 if is_active else 0)
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""

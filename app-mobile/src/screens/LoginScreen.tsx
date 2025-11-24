@@ -145,7 +145,7 @@ function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
                 <Text style={styles.demoText}>staff.sg003@retail.com</Text>
               </View>
               <View style={styles.demoPasswordRow}>
-                <Text style={styles.demoPasswordText}>Password: password123</Text>
+                <Text style={styles.demoPasswordText}>Password: demo123</Text>
               </View>
             </View>
           </View>

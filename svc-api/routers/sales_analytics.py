@@ -6,18 +6,11 @@ Provides revenue and sales performance endpoints for store managers
 from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import List, Optional
 from datetime import datetime, timedelta
-import sqlite3
 from auth import get_current_user
 from models import User
+from database import get_db
 
 router = APIRouter()
-
-
-def get_db():
-    """Get database connection"""
-    conn = sqlite3.connect('metadata.db')
-    conn.row_factory = sqlite3.Row
-    return conn
 
 
 @router.get("/sales/kpis")
@@ -36,8 +29,7 @@ async def get_sales_kpis(
     - Total discounts given
     - Revenue growth rate (compared to previous period)
     """
-    conn = get_db()
-    cursor = conn.cursor()
+    db = get_db()
 
     # Parse filters
     store_list = store_ids.split(',') if store_ids else None
@@ -50,18 +42,18 @@ async def get_sales_kpis(
         start_date = start_dt.strftime('%Y-%m-%d')
 
     # Build query
-    where_clauses = ["DATE(timestamp) BETWEEN ? AND ?"]
+    where_clauses = ["DATE(timestamp) BETWEEN %s AND %s"]
     params = [start_date, end_date]
 
     if store_list:
-        placeholders = ','.join(['?' for _ in store_list])
+        placeholders = ','.join(['%s' for _ in store_list])
         where_clauses.append(f"store_id IN ({placeholders})")
         params.extend(store_list)
 
     where_sql = " AND ".join(where_clauses)
 
     # Current period KPIs
-    cursor.execute(f"""
+    current_period = db.execute_one(f"""
         SELECT
             COUNT(DISTINCT transaction_id) as total_transactions,
             SUM(total_amount) as total_revenue,
@@ -70,20 +62,17 @@ async def get_sales_kpis(
             SUM(tax_amount) as total_tax
         FROM sales_transactions
         WHERE {where_sql}
-    """, params)
-
-    current_period = dict(cursor.fetchone())
+    """, tuple(params))
 
     # Get total units sold
-    cursor.execute(f"""
+    units_row = db.execute_one(f"""
         SELECT SUM(sli.quantity) as total_units
         FROM sales_line_items sli
         JOIN sales_transactions st ON sli.transaction_id = st.transaction_id
         WHERE {where_sql}
-    """, params)
+    """, tuple(params))
 
-    units_row = cursor.fetchone()
-    current_period['total_units_sold'] = units_row['total_units'] or 0
+    current_period['total_units_sold'] = units_row['total_units'] or 0 if units_row else 0
 
     # Calculate previous period for growth rate
     start_dt = datetime.strptime(start_date, '%Y-%m-%d')
@@ -98,38 +87,34 @@ async def get_sales_kpis(
         prev_params.extend(store_list)
 
     # Get previous period metrics for all KPIs
-    cursor.execute(f"""
+    prev_row = db.execute_one(f"""
         SELECT
             SUM(total_amount) as prev_revenue,
             COUNT(DISTINCT transaction_id) as prev_transactions,
             AVG(total_amount) as prev_avg_transaction
         FROM sales_transactions
         WHERE {where_sql}
-    """, prev_params)
+    """, tuple(prev_params))
 
-    prev_row = cursor.fetchone()
-    prev_revenue = prev_row['prev_revenue'] or 0
-    prev_transactions = prev_row['prev_transactions'] or 0
-    prev_avg_transaction = prev_row['prev_avg_transaction'] or 0
+    prev_revenue = prev_row['prev_revenue'] or 0 if prev_row else 0
+    prev_transactions = prev_row['prev_transactions'] or 0 if prev_row else 0
+    prev_avg_transaction = prev_row['prev_avg_transaction'] or 0 if prev_row else 0
 
     # Get previous period units sold
-    cursor.execute(f"""
+    prev_units_row = db.execute_one(f"""
         SELECT SUM(sli.quantity) as prev_units
         FROM sales_line_items sli
         JOIN sales_transactions st ON sli.transaction_id = st.transaction_id
         WHERE {where_sql}
-    """, prev_params)
+    """, tuple(prev_params))
 
-    prev_units_row = cursor.fetchone()
-    prev_units = prev_units_row['prev_units'] or 0
+    prev_units = prev_units_row['prev_units'] or 0 if prev_units_row else 0
 
     # Calculate growth rates
     revenue_growth = ((current_period['total_revenue'] or 0) - prev_revenue) / prev_revenue * 100 if prev_revenue > 0 else 0
     transactions_growth = ((current_period['total_transactions'] or 0) - prev_transactions) / prev_transactions * 100 if prev_transactions > 0 else 0
     avg_transaction_growth = ((current_period['avg_transaction_value'] or 0) - prev_avg_transaction) / prev_avg_transaction * 100 if prev_avg_transaction > 0 else 0
     units_growth = ((current_period['total_units_sold'] or 0) - prev_units) / prev_units * 100 if prev_units > 0 else 0
-
-    conn.close()
 
     return {
         "total_revenue": round(current_period['total_revenue'] or 0, 2),
@@ -160,23 +145,22 @@ async def get_revenue_trends(
     Get daily revenue trends for the specified period
     Returns daily aggregated revenue, transactions, and units sold
     """
-    conn = get_db()
-    cursor = conn.cursor()
+    db = get_db()
 
     store_list = store_ids.split(',') if store_ids else None
 
-    # Build query
-    where_clauses = ["DATE(timestamp) >= DATE('now', ?||' days')"]
-    params = [f'-{days}']
+    # Build query with PostgreSQL INTERVAL syntax
+    where_clauses = [f"DATE(timestamp) >= CURRENT_DATE - INTERVAL '{days} days'"]
+    params = []
 
     if store_list:
-        placeholders = ','.join(['?' for _ in store_list])
+        placeholders = ','.join(['%s' for _ in store_list])
         where_clauses.append(f"store_id IN ({placeholders})")
         params.extend(store_list)
 
     where_sql = " AND ".join(where_clauses)
 
-    cursor.execute(f"""
+    daily_rows = db.execute_all(f"""
         SELECT
             DATE(timestamp) as date,
             COUNT(DISTINCT transaction_id) as transaction_count,
@@ -187,10 +171,10 @@ async def get_revenue_trends(
         WHERE {where_sql}
         GROUP BY DATE(timestamp)
         ORDER BY date ASC
-    """, params)
+    """, tuple(params))
 
     daily_data = []
-    for row in cursor.fetchall():
+    for row in daily_rows:
         date = row['date']
 
         # Get units sold for this date
@@ -198,39 +182,36 @@ async def get_revenue_trends(
         if store_list:
             unit_params.extend(store_list)
 
-        unit_where = "DATE(st.timestamp) = ?"
+        unit_where = "DATE(st.timestamp) = %s"
         if store_list:
             unit_where += f" AND st.store_id IN ({placeholders})"
 
-        cursor.execute(f"""
+        units_row = db.execute_one(f"""
             SELECT SUM(sli.quantity) as units
             FROM sales_line_items sli
             JOIN sales_transactions st ON sli.transaction_id = st.transaction_id
             WHERE {unit_where}
-        """, unit_params)
-
-        units_row = cursor.fetchone()
+        """, tuple(unit_params))
 
         # Get compliance score for this date
         compliance_params = [date]
         if store_list:
             compliance_params.extend(store_list)
 
-        compliance_where = "DATE(created_at) = ?"
+        compliance_where = "DATE(created_at) = %s"
         if store_list:
             compliance_where += f" AND store_id IN ({placeholders})"
 
-        cursor.execute(f"""
+        compliance_row = db.execute_one(f"""
             SELECT
                 COUNT(*) as total_actions,
                 COUNT(CASE WHEN status = 'DONE' THEN 1 END) as completed_actions
             FROM actions
             WHERE {compliance_where}
-        """, compliance_params)
+        """, tuple(compliance_params))
 
-        compliance_row = cursor.fetchone()
-        total_actions = compliance_row['total_actions'] or 0
-        completed_actions = compliance_row['completed_actions'] or 0
+        total_actions = compliance_row['total_actions'] or 0 if compliance_row else 0
+        completed_actions = compliance_row['completed_actions'] or 0 if compliance_row else 0
         compliance_score = (completed_actions / total_actions * 100) if total_actions > 0 else 0
 
         daily_data.append({
@@ -238,12 +219,11 @@ async def get_revenue_trends(
             "revenue": round(row['revenue'], 2),
             "transaction_count": row['transaction_count'],
             "avg_transaction_value": round(row['avg_transaction_value'], 2),
-            "units_sold": units_row['units'] or 0,
+            "units_sold": units_row['units'] or 0 if units_row else 0,
             "total_discounts": round(row['total_discounts'], 2),
             "compliance_score": round(compliance_score, 1)
         })
 
-    conn.close()
     return daily_data
 
 
@@ -259,8 +239,7 @@ async def get_product_performance(
     """
     Get top performing products by revenue or units sold
     """
-    conn = get_db()
-    cursor = conn.cursor()
+    db = get_db()
 
     store_list = store_ids.split(',') if store_ids else None
 
@@ -272,11 +251,11 @@ async def get_product_performance(
         start_date = start_dt.strftime('%Y-%m-%d')
 
     # Build query
-    where_clauses = ["dss.date BETWEEN ? AND ?"]
+    where_clauses = ["dss.date BETWEEN %s AND %s"]
     params = [start_date, end_date]
 
     if store_list:
-        placeholders = ','.join(['?' for _ in store_list])
+        placeholders = ','.join(['%s' for _ in store_list])
         where_clauses.append(f"dss.store_id IN ({placeholders})")
         params.extend(store_list)
 
@@ -290,7 +269,7 @@ async def get_product_performance(
     }
     order_by = sort_map.get(sort_by, "total_revenue DESC")
 
-    cursor.execute(f"""
+    product_rows = db.execute_all(f"""
         SELECT
             p.sku_id,
             p.name as product_name,
@@ -304,13 +283,13 @@ async def get_product_performance(
         FROM daily_sales_summary dss
         JOIN products p ON dss.sku_id = p.sku_id
         WHERE {where_sql}
-        GROUP BY p.sku_id
+        GROUP BY p.sku_id, p.name, p.brand, p.category
         ORDER BY {order_by}
-        LIMIT ?
-    """, params + [limit])
+        LIMIT %s
+    """, tuple(params + [limit]))
 
     products = []
-    for row in cursor.fetchall():
+    for row in product_rows:
         products.append({
             "sku_id": row['sku_id'],
             "product_name": row['product_name'],
@@ -323,7 +302,6 @@ async def get_product_performance(
             "total_discounts": round(row['total_discounts'] or 0, 2)
         })
 
-    conn.close()
     return products
 
 
@@ -337,8 +315,7 @@ async def get_revenue_by_store(
     """
     Compare revenue performance across stores
     """
-    conn = get_db()
-    cursor = conn.cursor()
+    db = get_db()
 
     store_list = store_ids.split(',') if store_ids else None
 
@@ -350,17 +327,17 @@ async def get_revenue_by_store(
         start_date = start_dt.strftime('%Y-%m-%d')
 
     # Build query
-    where_clauses = ["DATE(st.timestamp) BETWEEN ? AND ?"]
+    where_clauses = ["DATE(st.timestamp) BETWEEN %s AND %s"]
     params = [start_date, end_date]
 
     if store_list:
-        placeholders = ','.join(['?' for _ in store_list])
+        placeholders = ','.join(['%s' for _ in store_list])
         where_clauses.append(f"st.store_id IN ({placeholders})")
         params.extend(store_list)
 
     where_sql = " AND ".join(where_clauses)
 
-    cursor.execute(f"""
+    store_rows = db.execute_all(f"""
         SELECT
             s.store_id,
             s.store_name,
@@ -375,21 +352,19 @@ async def get_revenue_by_store(
         WHERE {where_sql}
         GROUP BY s.store_id, s.store_name, s.city, s.country
         ORDER BY total_revenue DESC
-    """, params)
+    """, tuple(params))
 
     stores = []
-    for row in cursor.fetchall():
+    for row in store_rows:
         # Get units sold for this store
         unit_params = [start_date, end_date, row['store_id']]
-        cursor.execute("""
+        units_row = db.execute_one("""
             SELECT SUM(sli.quantity) as units
             FROM sales_line_items sli
             JOIN sales_transactions st ON sli.transaction_id = st.transaction_id
-            WHERE DATE(st.timestamp) BETWEEN ? AND ?
-            AND st.store_id = ?
-        """, unit_params)
-
-        units_row = cursor.fetchone()
+            WHERE DATE(st.timestamp) BETWEEN %s AND %s
+            AND st.store_id = %s
+        """, tuple(unit_params))
 
         stores.append({
             "store_id": row['store_id'],
@@ -399,11 +374,10 @@ async def get_revenue_by_store(
             "transaction_count": row['transaction_count'],
             "total_revenue": round(row['total_revenue'], 2),
             "avg_transaction_value": round(row['avg_transaction_value'], 2),
-            "total_units_sold": units_row['units'] or 0,
+            "total_units_sold": units_row['units'] or 0 if units_row else 0,
             "total_discounts": round(row['total_discounts'], 2)
         })
 
-    conn.close()
     return stores
 
 
@@ -416,25 +390,24 @@ async def get_hourly_patterns(
     """
     Analyze hourly sales patterns to identify peak hours
     """
-    conn = get_db()
-    cursor = conn.cursor()
+    db = get_db()
 
     store_list = store_ids.split(',') if store_ids else None
 
-    # Build query
-    where_clauses = ["DATE(timestamp) >= DATE('now', ?||' days')"]
-    params = [f'-{days}']
+    # Build query with PostgreSQL INTERVAL syntax
+    where_clauses = [f"DATE(timestamp) >= CURRENT_DATE - INTERVAL '{days} days'"]
+    params = []
 
     if store_list:
-        placeholders = ','.join(['?' for _ in store_list])
+        placeholders = ','.join(['%s' for _ in store_list])
         where_clauses.append(f"store_id IN ({placeholders})")
         params.extend(store_list)
 
     where_sql = " AND ".join(where_clauses)
 
-    cursor.execute(f"""
+    hourly_rows = db.execute_all(f"""
         SELECT
-            CAST(strftime('%H', timestamp) AS INTEGER) as hour,
+            EXTRACT(HOUR FROM timestamp)::INTEGER as hour,
             COUNT(DISTINCT transaction_id) as transaction_count,
             SUM(total_amount) as revenue,
             AVG(total_amount) as avg_transaction_value
@@ -442,10 +415,10 @@ async def get_hourly_patterns(
         WHERE {where_sql}
         GROUP BY hour
         ORDER BY hour ASC
-    """, params)
+    """, tuple(params))
 
     hourly_data = []
-    for row in cursor.fetchall():
+    for row in hourly_rows:
         hourly_data.append({
             "hour": row['hour'],
             "transaction_count": row['transaction_count'],
@@ -453,7 +426,6 @@ async def get_hourly_patterns(
             "avg_transaction_value": round(row['avg_transaction_value'], 2)
         })
 
-    conn.close()
     return hourly_data
 
 
@@ -467,8 +439,7 @@ async def get_payment_method_breakdown(
     """
     Get breakdown of sales by payment method
     """
-    conn = get_db()
-    cursor = conn.cursor()
+    db = get_db()
 
     store_list = store_ids.split(',') if store_ids else None
 
@@ -480,17 +451,17 @@ async def get_payment_method_breakdown(
         start_date = start_dt.strftime('%Y-%m-%d')
 
     # Build query
-    where_clauses = ["DATE(timestamp) BETWEEN ? AND ?"]
+    where_clauses = ["DATE(timestamp) BETWEEN %s AND %s"]
     params = [start_date, end_date]
 
     if store_list:
-        placeholders = ','.join(['?' for _ in store_list])
+        placeholders = ','.join(['%s' for _ in store_list])
         where_clauses.append(f"store_id IN ({placeholders})")
         params.extend(store_list)
 
     where_sql = " AND ".join(where_clauses)
 
-    cursor.execute(f"""
+    payment_rows = db.execute_all(f"""
         SELECT
             payment_method,
             COUNT(DISTINCT transaction_id) as transaction_count,
@@ -500,10 +471,10 @@ async def get_payment_method_breakdown(
         WHERE {where_sql}
         GROUP BY payment_method
         ORDER BY revenue DESC
-    """, params)
+    """, tuple(params))
 
     payment_data = []
-    for row in cursor.fetchall():
+    for row in payment_rows:
         payment_data.append({
             "payment_method": row['payment_method'],
             "transaction_count": row['transaction_count'],
@@ -511,7 +482,6 @@ async def get_payment_method_breakdown(
             "avg_transaction_value": round(row['avg_transaction_value'], 2)
         })
 
-    conn.close()
     return payment_data
 
 
@@ -525,8 +495,7 @@ async def get_promotion_effectiveness(
     """
     Analyze effectiveness of promotions and discounts
     """
-    conn = get_db()
-    cursor = conn.cursor()
+    db = get_db()
 
     store_list = store_ids.split(',') if store_ids else None
 
@@ -538,18 +507,18 @@ async def get_promotion_effectiveness(
         start_date = start_dt.strftime('%Y-%m-%d')
 
     # Build query
-    where_clauses = ["DATE(st.timestamp) BETWEEN ? AND ?"]
+    where_clauses = ["DATE(st.timestamp) BETWEEN %s AND %s"]
     params = [start_date, end_date]
 
     if store_list:
-        placeholders = ','.join(['?' for _ in store_list])
+        placeholders = ','.join(['%s' for _ in store_list])
         where_clauses.append(f"st.store_id IN ({placeholders})")
         params.extend(store_list)
 
     where_sql = " AND ".join(where_clauses)
 
     # Get promotion breakdown
-    cursor.execute(f"""
+    promotion_rows = db.execute_all(f"""
         SELECT
             sli.discount_reason,
             COUNT(DISTINCT sli.transaction_id) as transaction_count,
@@ -563,10 +532,10 @@ async def get_promotion_effectiveness(
         AND sli.discount_reason IS NOT NULL
         GROUP BY sli.discount_reason
         ORDER BY total_discount DESC
-    """, params)
+    """, tuple(params))
 
     promotions = []
-    for row in cursor.fetchall():
+    for row in promotion_rows:
         promotions.append({
             "promotion_type": row['discount_reason'],
             "transaction_count": row['transaction_count'],
@@ -576,7 +545,6 @@ async def get_promotion_effectiveness(
             "avg_discount": round(row['avg_discount'], 2)
         })
 
-    conn.close()
     return promotions
 
 
@@ -607,8 +575,7 @@ async def get_sales_regional_benchmarks(
     - units_vs_regional: % difference from regional average
     - compliance_vs_regional: Percentage point difference from regional average
     """
-    conn = get_db()
-    cursor = conn.cursor()
+    db = get_db()
 
     # Default to last 7 days
     if not end_date:
@@ -620,12 +587,12 @@ async def get_sales_regional_benchmarks(
     # Get regional averages (all stores in the system)
     # Regional averages should be calculated across ALL stores to provide meaningful benchmarks
     # Otherwise, if a manager only has 1 store, regional avg = store value (not useful)
-    regional_where_clauses = ["DATE(st.timestamp) BETWEEN ? AND ?"]
+    regional_where_clauses = ["DATE(st.timestamp) BETWEEN %s AND %s"]
     regional_params = [start_date, end_date]
     regional_where_sql = " AND ".join(regional_where_clauses)
 
     # Calculate regional averages (per-store averages, not total)
-    cursor.execute(f"""
+    regional_result = db.execute_one(f"""
         SELECT
             AVG(store_revenue) as regional_revenue,
             AVG(store_transactions) as regional_transactions,
@@ -642,103 +609,94 @@ async def get_sales_regional_benchmarks(
             LEFT JOIN sales_line_items sli ON st.transaction_id = sli.transaction_id
             WHERE {regional_where_sql}
             GROUP BY st.store_id
-        )
-    """, regional_params)
-
-    regional_result = cursor.fetchone()
+        ) subquery
+    """, tuple(regional_params))
 
     # Calculate regional compliance average
-    cursor.execute("""
+    compliance_result = db.execute_one("""
         SELECT
             AVG(store_compliance) as regional_compliance
         FROM (
             SELECT
                 store_id,
-                ROUND(COUNT(CASE WHEN status = 'DONE' THEN 1 END) * 100.0 / COUNT(*), 1) as store_compliance
+                ROUND(CAST(COUNT(CASE WHEN status = 'DONE' THEN 1 END) AS NUMERIC) * 100.0 / COUNT(*), 1) as store_compliance
             FROM actions
-            WHERE DATE(created_at) BETWEEN ? AND ?
+            WHERE DATE(created_at) BETWEEN %s AND %s
             GROUP BY store_id
-        )
-    """, [start_date, end_date])
-
-    compliance_result = cursor.fetchone()
+        ) subquery
+    """, (start_date, end_date))
 
     response = {
-        "regional_revenue": round(regional_result['regional_revenue'] or 0, 2),
-        "regional_transactions": round(regional_result['regional_transactions'] or 0, 0),
-        "regional_avg_transaction": round(regional_result['regional_avg_transaction'] or 0, 2),
-        "regional_units_sold": round(regional_result['regional_units_sold'] or 0, 0),
-        "regional_compliance": round(compliance_result['regional_compliance'] or 0, 1)
+        "regional_revenue": round(regional_result['regional_revenue'] or 0, 2) if regional_result else 0,
+        "regional_transactions": round(regional_result['regional_transactions'] or 0, 0) if regional_result else 0,
+        "regional_avg_transaction": round(regional_result['regional_avg_transaction'] or 0, 2) if regional_result else 0,
+        "regional_units_sold": round(regional_result['regional_units_sold'] or 0, 0) if regional_result else 0,
+        "regional_compliance": round(compliance_result['regional_compliance'] or 0, 1) if compliance_result else 0
     }
 
     # If store_id provided, get store-specific metrics and comparisons
     if store_id:
-        store_where_clauses = ["DATE(timestamp) BETWEEN ? AND ?", "store_id = ?"]
+        store_where_clauses = ["DATE(timestamp) BETWEEN %s AND %s", "store_id = %s"]
         store_params = [start_date, end_date, store_id]
         store_where_sql = " AND ".join(store_where_clauses)
 
         # Get store revenue and transactions (without JOIN to avoid duplicates)
-        cursor.execute(f"""
+        revenue_result = db.execute_one(f"""
             SELECT
                 COALESCE(SUM(total_amount), 0) as store_revenue,
                 COUNT(DISTINCT transaction_id) as store_transactions,
                 COALESCE(AVG(total_amount), 0) as store_avg_transaction
             FROM sales_transactions
             WHERE {store_where_sql}
-        """, store_params)
-
-        revenue_result = cursor.fetchone()
+        """, tuple(store_params))
 
         # Get units sold separately (requires JOIN with line items)
-        cursor.execute(f"""
+        units_result = db.execute_one(f"""
             SELECT
                 COALESCE(SUM(sli.quantity), 0) as store_units_sold
             FROM sales_transactions st
             LEFT JOIN sales_line_items sli ON st.transaction_id = sli.transaction_id
             WHERE {store_where_sql}
-        """, store_params)
-
-        units_result = cursor.fetchone()
+        """, tuple(store_params))
 
         # Get store compliance
-        cursor.execute("""
+        store_compliance_result = db.execute_one("""
             SELECT
                 COUNT(*) as total_actions,
                 COUNT(CASE WHEN status = 'DONE' THEN 1 END) as completed_actions
             FROM actions
-            WHERE DATE(created_at) BETWEEN ? AND ? AND store_id = ?
-        """, [start_date, end_date, store_id])
+            WHERE DATE(created_at) BETWEEN %s AND %s AND store_id = %s
+        """, (start_date, end_date, store_id))
 
-        store_compliance_result = cursor.fetchone()
-        total_actions = store_compliance_result['total_actions'] or 0
-        completed_actions = store_compliance_result['completed_actions'] or 0
+        total_actions = store_compliance_result['total_actions'] or 0 if store_compliance_result else 0
+        completed_actions = store_compliance_result['completed_actions'] or 0 if store_compliance_result else 0
         store_compliance = (completed_actions / total_actions * 100) if total_actions > 0 else 0
 
         # Combine results
-        store_revenue = revenue_result['store_revenue'] or 0
-        store_transactions = revenue_result['store_transactions'] or 0
-        store_avg_transaction = revenue_result['store_avg_transaction'] or 0
-        store_units_sold = units_result['store_units_sold'] or 0
+        store_revenue = revenue_result['store_revenue'] or 0 if revenue_result else 0
+        store_transactions = revenue_result['store_transactions'] or 0 if revenue_result else 0
+        store_avg_transaction = revenue_result['store_avg_transaction'] or 0 if revenue_result else 0
+        store_units_sold = units_result['store_units_sold'] or 0 if units_result else 0
 
         # Calculate percentage differences
         revenue_vs_regional = 0
         if response['regional_revenue'] > 0:
-            revenue_vs_regional = round(((store_revenue - response['regional_revenue']) / response['regional_revenue']) * 100, 1)
+            revenue_vs_regional = round(((store_revenue - float(response['regional_revenue'])) / float(response['regional_revenue'])) * 100, 1)
 
         transactions_vs_regional = 0
         if response['regional_transactions'] > 0:
-            transactions_vs_regional = round(((store_transactions - response['regional_transactions']) / response['regional_transactions']) * 100, 1)
+            transactions_vs_regional = round(((store_transactions - float(response['regional_transactions'])) / float(response['regional_transactions'])) * 100, 1)
 
         avg_transaction_vs_regional = 0
         if response['regional_avg_transaction'] > 0:
-            avg_transaction_vs_regional = round(((store_avg_transaction - response['regional_avg_transaction']) / response['regional_avg_transaction']) * 100, 1)
+            avg_transaction_vs_regional = round(((store_avg_transaction - float(response['regional_avg_transaction'])) / float(response['regional_avg_transaction'])) * 100, 1)
 
         units_vs_regional = 0
         if response['regional_units_sold'] > 0:
-            units_vs_regional = round(((store_units_sold - response['regional_units_sold']) / response['regional_units_sold']) * 100, 1)
+            units_vs_regional = round(((store_units_sold - float(response['regional_units_sold'])) / float(response['regional_units_sold'])) * 100, 1)
 
         # Compliance difference (percentage points, not percentage change)
-        compliance_vs_regional = round(store_compliance - response['regional_compliance'], 1)
+        compliance_vs_regional = round(store_compliance - float(response['regional_compliance']), 1)
 
         response.update({
             "store_id": store_id,
@@ -754,5 +712,4 @@ async def get_sales_regional_benchmarks(
             "compliance_vs_regional": compliance_vs_regional
         })
 
-    conn.close()
     return response

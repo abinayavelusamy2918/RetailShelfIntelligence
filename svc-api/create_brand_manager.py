@@ -57,7 +57,7 @@ def create_brand_manager():
     print(f"   Role: brand_manager")
 
     # Verify creation
-    cursor.execute("SELECT user_id, email, name, role FROM users WHERE email = 'brand@retail.com'")
+    cursor.execute("SELECT user_id, email, full_name, role FROM users WHERE email = 'brand@retail.com'")
     result = cursor.fetchone()
     print(f"\n✅ Verified in database: {result}")
 

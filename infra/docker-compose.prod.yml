@@ -1,7 +1,7 @@
 version: '3.8'
 
 # Production override for docker-compose
-# Usage: docker-compose -f infra/docker-compose.yml -f infra/docker-compose.prod.yml up -d
+# Usage: docker-compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 
 services:
   svc-api:
@@ -23,10 +23,7 @@ services:
         reservations:
           memory: 2G
 
+  app-staff-web:
     restart: always
-    volumes:
-
-    restart: always
-
-volumes:
-    driver: local
+    environment:
+      NODE_ENV: production

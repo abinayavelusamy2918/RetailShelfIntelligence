@@ -82,7 +82,7 @@ async def get_store_shelves(
         params = []
 
         if category:
-            where_clauses.append("category = ?")
+            where_clauses.append("category = %s")
             params.append(category)
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
@@ -98,8 +98,8 @@ async def get_store_shelves(
 
         return {
             "store_id": store_id,
-            "shelves": shelves,
-            "total": len(shelves)
+            "shelves": shelves or [],
+            "total": len(shelves) if shelves else 0
         }
 
     except HTTPException:
@@ -132,7 +132,7 @@ async def create_shelf(
         # Insert shelf
         query = """
             INSERT INTO shelves (shelf_id, category, aisle, rows, columns, width_cm, height_cm)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
         """
 
         with db.get_cursor() as cursor:
@@ -180,7 +180,7 @@ async def update_shelf(
         await verify_store_access(store_id, current_user)
 
         # Check if shelf exists
-        check_query = "SELECT shelf_id FROM shelves WHERE shelf_id = ?"
+        check_query = "SELECT shelf_id FROM shelves WHERE shelf_id = %s"
         existing = db.execute_one(check_query, (shelf_id,))
 
         if not existing:
@@ -189,9 +189,9 @@ async def update_shelf(
         # Update shelf
         query = """
             UPDATE shelves
-            SET category = ?, aisle = ?, rows = ?, columns = ?, width_cm = ?, height_cm = ?,
+            SET category = %s, aisle = %s, rows = %s, columns = %s, width_cm = %s, height_cm = %s,
                 updated_at = CURRENT_TIMESTAMP
-            WHERE shelf_id = ?
+            WHERE shelf_id = %s
         """
 
         db.execute_update(query, (
@@ -236,7 +236,7 @@ async def delete_shelf(
         # Verify store access
         await verify_store_access(store_id, current_user)
 
-        query = "DELETE FROM shelves WHERE shelf_id = ?"
+        query = "DELETE FROM shelves WHERE shelf_id = %s"
         affected = db.execute_update(query, (shelf_id,))
 
         if affected == 0:
@@ -276,11 +276,11 @@ async def get_store_planograms(
         await verify_store_access(store_id, current_user)
 
         # Build query
-        where_clauses = ["spm.store_id = ?"]
+        where_clauses = ["spm.store_id = %s"]
         params = [store_id]
 
         if category:
-            where_clauses.append("spm.category = ?")
+            where_clauses.append("spm.category = %s")
             params.append(category)
 
         where_str = " AND ".join(where_clauses)
@@ -302,7 +302,7 @@ async def get_store_planograms(
             JOIN planograms p ON spm.planogram_id = p.planogram_id
             LEFT JOIN shelves s ON p.shelf_id = s.shelf_id
             WHERE {where_str}
-            AND (spm.effective_to IS NULL OR spm.effective_to >= DATE('now'))
+            AND (spm.effective_to IS NULL OR spm.effective_to >= CURRENT_DATE)
             ORDER BY spm.category, spm.effective_from DESC
         """
 
@@ -344,7 +344,7 @@ async def create_store_planogram(
         # Insert planogram
         planogram_query = """
             INSERT INTO planograms (planogram_id, name, description, slots, shelf_id)
-            VALUES (?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s)
         """
         with db.get_cursor() as cursor:
             cursor.execute(planogram_query, (
@@ -356,9 +356,12 @@ async def create_store_planogram(
             ))
 
         # Insert store-planogram mapping
+        # Convert empty strings to None for PostgreSQL DATE fields
+        effective_to = planogram.effective_to if planogram.effective_to and planogram.effective_to.strip() else None
+
         mapping_query = """
             INSERT INTO store_planogram_map (store_id, category, planogram_id, effective_from, effective_to)
-            VALUES (?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s)
         """
         with db.get_cursor() as cursor:
             cursor.execute(mapping_query, (
@@ -366,7 +369,7 @@ async def create_store_planogram(
                 planogram.category,
                 planogram.planogram_id,
                 planogram.effective_from,
-                planogram.effective_to
+                effective_to
             ))
 
         return {
@@ -405,8 +408,8 @@ async def update_store_planogram(
         # Update planogram
         planogram_query = """
             UPDATE planograms
-            SET name = ?, description = ?, slots = ?, shelf_id = ?
-            WHERE planogram_id = ?
+            SET name = %s, description = %s, slots = %s, shelf_id = %s
+            WHERE planogram_id = %s
         """
         db.execute_update(planogram_query, (
             planogram.name,
@@ -419,13 +422,16 @@ async def update_store_planogram(
         # Update store-planogram mapping
         mapping_query = """
             UPDATE store_planogram_map
-            SET category = ?, effective_from = ?, effective_to = ?
-            WHERE store_id = ? AND planogram_id = ?
+            SET category = %s, effective_from = %s, effective_to = %s
+            WHERE store_id = %s AND planogram_id = %s
         """
+        # Convert empty strings to None for PostgreSQL DATE fields
+        effective_to = planogram.effective_to if planogram.effective_to and planogram.effective_to.strip() else None
+
         db.execute_update(mapping_query, (
             planogram.category,
             planogram.effective_from,
-            planogram.effective_to,
+            effective_to,
             store_id,
             planogram_id
         ))
@@ -465,14 +471,14 @@ async def delete_store_planogram(
         # Delete store-planogram mapping
         mapping_query = """
             DELETE FROM store_planogram_map
-            WHERE store_id = ? AND planogram_id = ?
+            WHERE store_id = %s AND planogram_id = %s
         """
         db.execute_update(mapping_query, (store_id, planogram_id))
 
         # Delete planogram
         planogram_query = """
             DELETE FROM planograms
-            WHERE planogram_id = ?
+            WHERE planogram_id = %s
         """
         db.execute_update(planogram_query, (planogram_id,))
 
@@ -518,11 +524,11 @@ async def get_store_products(
         params = []
 
         if category:
-            where_clauses.append("category = ?")
+            where_clauses.append("category = %s")
             params.append(category)
 
         if search:
-            where_clauses.append("(name LIKE ? OR brand LIKE ? OR sku_id LIKE ?)")
+            where_clauses.append("(name LIKE %s OR brand LIKE %s OR sku_id LIKE %s)")
             search_term = f"%{search}%"
             params.extend([search_term, search_term, search_term])
 
@@ -577,7 +583,7 @@ async def create_product(
         # Insert product
         query = """
             INSERT INTO products (sku_id, name, brand, category, pack_size, barcode, is_top_sku)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
         """
 
         with db.get_cursor() as cursor:
@@ -625,7 +631,7 @@ async def update_product(
         await verify_store_access(store_id, current_user)
 
         # Check if product exists
-        check_query = "SELECT sku_id FROM products WHERE sku_id = ?"
+        check_query = "SELECT sku_id FROM products WHERE sku_id = %s"
         existing = db.execute_one(check_query, (sku_id,))
 
         if not existing:
@@ -634,9 +640,9 @@ async def update_product(
         # Update product
         query = """
             UPDATE products
-            SET name = ?, brand = ?, category = ?, pack_size = ?, barcode = ?, is_top_sku = ?,
+            SET name = %s, brand = %s, category = %s, pack_size = %s, barcode = %s, is_top_sku = %s,
                 updated_at = CURRENT_TIMESTAMP
-            WHERE sku_id = ?
+            WHERE sku_id = %s
         """
 
         db.execute_update(query, (
@@ -681,7 +687,7 @@ async def delete_product(
         # Verify store access
         await verify_store_access(store_id, current_user)
 
-        query = "DELETE FROM products WHERE sku_id = ?"
+        query = "DELETE FROM products WHERE sku_id = %s"
         affected = db.execute_update(query, (sku_id,))
 
         if affected == 0:
@@ -726,22 +732,22 @@ async def get_store_pricing(
         params = []
 
         if sku_id:
-            where_clauses.append("pr.sku_id = ?")
+            where_clauses.append("pr.sku_id = %s")
             params.append(sku_id)
 
         if category:
-            where_clauses.append("p.category = ?")
+            where_clauses.append("p.category = %s")
             params.append(category)
 
         # Only show current/future prices
-        where_clauses.append("(pr.effective_to IS NULL OR pr.effective_to >= DATE('now'))")
+        where_clauses.append("(pr.effective_to IS NULL OR pr.effective_to >= CURRENT_DATE)")
 
         where_str = " AND ".join(where_clauses)
 
         query = f"""
             SELECT
                 pr.sku_id,
-                p.name as product_name,
+                p.name as name,
                 p.brand,
                 p.category,
                 pr.price,
@@ -793,7 +799,7 @@ async def create_pricing(
         # Insert pricing
         query = """
             INSERT INTO pricing (sku_id, price, currency, effective_from, effective_to)
-            VALUES (?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s)
         """
 
         with db.get_cursor() as cursor:
@@ -840,7 +846,7 @@ async def update_pricing(
         await verify_store_access(store_id, current_user)
 
         # Check if pricing record exists
-        check_query = "SELECT sku_id FROM pricing WHERE sku_id = ? AND effective_from = ?"
+        check_query = "SELECT sku_id FROM pricing WHERE sku_id = %s AND effective_from = %s"
         existing = db.execute_one(check_query, (sku_id, effective_from))
 
         if not existing:
@@ -849,8 +855,8 @@ async def update_pricing(
         # Update pricing
         query = """
             UPDATE pricing
-            SET price = ?, currency = ?, effective_to = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE sku_id = ? AND effective_from = ?
+            SET price = %s, currency = %s, effective_to = %s, updated_at = CURRENT_TIMESTAMP
+            WHERE sku_id = %s AND effective_from = %s
         """
 
         db.execute_update(query, (
@@ -895,7 +901,7 @@ async def delete_pricing(
         # Verify store access
         await verify_store_access(store_id, current_user)
 
-        query = "DELETE FROM pricing WHERE sku_id = ? AND effective_from = ?"
+        query = "DELETE FROM pricing WHERE sku_id = %s AND effective_from = %s"
         affected = db.execute_update(query, (sku_id, effective_from))
 
         if affected == 0:

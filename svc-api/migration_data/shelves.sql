@@ -1,0 +1,3 @@
+INSERT INTO shelves (shelf_id, category, aisle, rows, columns, width_cm, height_cm, created_at, updated_at) VALUES ('SHELF_SN_A1', 'Cereals', 'A1', 2, 6, 120, 180, '2025-11-12 16:25:31', '2025-11-18 11:58:04') ON CONFLICT DO NOTHING;
+INSERT INTO shelves (shelf_id, category, aisle, rows, columns, width_cm, height_cm, created_at, updated_at) VALUES ('SHELF_DA_A3', 'Dairy', 'A3', 3, 6, 120, 180, '2025-11-12 16:25:31', '2025-11-12 16:25:31') ON CONFLICT DO NOTHING;
+INSERT INTO shelves (shelf_id, category, aisle, rows, columns, width_cm, height_cm, created_at, updated_at) VALUES ('SG001', 'Cereals', 'Cereals', 2, 5, 150, 200, '2025-11-23 07:45:26', '2025-11-23 07:45:26') ON CONFLICT DO NOTHING;

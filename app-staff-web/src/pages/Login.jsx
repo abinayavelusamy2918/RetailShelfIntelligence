@@ -47,12 +47,12 @@ export default function Login() {
 
   const quickLogin = async (userEmail) => {
     setEmail(userEmail);
-    setPassword('password123');
+    setPassword('demo123');
     setError('');
     setLoading(true);
 
     try {
-      await login({ email: userEmail, password: 'password123' });
+      await login({ email: userEmail, password: 'demo123' });
       navigate('/');
     } catch (err) {
       setError('Login failed. Please try again.');
@@ -232,7 +232,7 @@ export default function Login() {
 
               <div className="demo-info">
                 <AlertCircle size={14} />
-                <span>All demo accounts use password: <code>password123</code></span>
+                <span>All demo accounts use password: <code>demo123</code></span>
               </div>
             </div>
           </div>

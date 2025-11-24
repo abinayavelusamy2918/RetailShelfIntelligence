@@ -6,16 +6,7 @@ export default defineConfig({
   server: {
     host: '0.0.0.0', // Listen on all network interfaces
     port: 3001,
-    proxy: {
-      '/api': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-      },
-      '/images': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-      }
-    }
+    // Proxy removed - using VITE_API_URL from .env instead
   },
   build: {
     // Enable code splitting

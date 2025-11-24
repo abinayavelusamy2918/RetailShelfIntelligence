@@ -1,0 +1,3 @@
+INSERT INTO stores (store_id, store_name, location, region, is_active, created_at, updated_at) VALUES ('SG001', 'Singapore - Orchard', 'Orchard Road', 'Singapore', 1, '2025-11-18 11:10:56', '2025-11-18 11:10:56') ON CONFLICT DO NOTHING;
+INSERT INTO stores (store_id, store_name, location, region, is_active, created_at, updated_at) VALUES ('SG002', 'Singapore - Marina', 'Marina Bay', 'Singapore', 1, '2025-11-18 11:10:56', '2025-11-18 11:10:56') ON CONFLICT DO NOTHING;
+INSERT INTO stores (store_id, store_name, location, region, is_active, created_at, updated_at) VALUES ('MY001', 'Malaysia - KL Central', 'KL Sentral', 'Malaysia', 1, '2025-11-18 11:10:56', '2025-11-18 11:10:56') ON CONFLICT DO NOTHING;

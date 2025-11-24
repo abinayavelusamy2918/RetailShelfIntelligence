@@ -2,7 +2,13 @@ import Constants from 'expo-constants';
 
 // API Configuration
 export const API_CONFIG = {
-  BASE_URL: 'http://192.168.18.85:8000',  // Current local network IP - API runs on port 8000
+  // Local development (using local API with Cloud SQL):
+  BASE_URL: 'http://192.168.18.85:8000',  // Local network IP
+
+  // Production: GCP Cloud Run with Cloud SQL PostgreSQL (commented out for testing)
+  //BASE_URL: 'https://retailshelf-api-660611018126.asia-southeast1.run.app',
+
+  // Other local IPs (commented out):
   //BASE_URL: 'http://172.20.10.13:8000',  // Old IP
   //BASE_URL: 'http://172.20.10.11:8000',  // Hotspot IP
   //BASE_URL: "http://111.65.50.96:8000",

@@ -34,7 +34,7 @@ async def resolve_violation(
         check_query = """
             SELECT violation_id, status, violation_type, sku_id, brand, product_name
             FROM violations
-            WHERE violation_id = ?
+            WHERE violation_id = %s
         """
         violation = db.fetch_one(check_query, (violation_id,))
 
@@ -51,9 +51,9 @@ async def resolve_violation(
         update_query = """
             UPDATE violations
             SET status = 'RESOLVED',
-                resolved_at = datetime('now'),
-                resolved_by = ?
-            WHERE violation_id = ?
+                resolved_at = CURRENT_TIMESTAMP,
+                resolved_by = %s
+            WHERE violation_id = %s
         """
         db.execute_query(update_query, (current_user.user_id, violation_id))
 
@@ -61,9 +61,9 @@ async def resolve_violation(
         resolve_duplicates_query = """
             UPDATE violations
             SET status = 'RESOLVED',
-                resolved_at = datetime('now'),
-                resolved_by = ?
-            WHERE parent_violation_id = ?
+                resolved_at = CURRENT_TIMESTAMP,
+                resolved_by = %s
+            WHERE parent_violation_id = %s
             AND status = 'DUPLICATE'
         """
         db.execute_query(resolve_duplicates_query, (current_user.user_id, violation_id))
@@ -113,19 +113,19 @@ async def get_open_violations(
         params = []
 
         if store_id:
-            where_clauses.append("s.store_id = ?")
+            where_clauses.append("s.store_id = %s")
             params.append(store_id)
 
         if severity:
-            where_clauses.append("v.severity = ?")
+            where_clauses.append("v.severity = %s")
             params.append(severity)
 
         if violation_type:
-            where_clauses.append("v.violation_type = ?")
+            where_clauses.append("v.violation_type = %s")
             params.append(violation_type)
 
         if brand:
-            where_clauses.append("v.brand = ?")
+            where_clauses.append("v.brand = %s")
             params.append(brand)
 
         where_str = " AND ".join(where_clauses)
@@ -152,7 +152,7 @@ async def get_open_violations(
             JOIN scans s ON v.scan_id = s.scan_id
             WHERE {where_str}
             ORDER BY v.created_at DESC
-            LIMIT ?
+            LIMIT %s
         """
 
         params.append(limit)
@@ -195,7 +195,7 @@ async def get_violation_details(
                 s.timestamp as scan_timestamp
             FROM violations v
             JOIN scans s ON v.scan_id = s.scan_id
-            WHERE v.violation_id = ?
+            WHERE v.violation_id = %s
         """
         violation = db.fetch_one(query, (violation_id,))
 
@@ -213,7 +213,7 @@ async def get_violation_details(
                 s.timestamp as scan_timestamp
             FROM violations v
             JOIN scans s ON v.scan_id = s.scan_id
-            WHERE v.parent_violation_id = ?
+            WHERE v.parent_violation_id = %s
             ORDER BY v.created_at DESC
         """
         duplicates = db.execute_query(duplicates_query, (violation_id,))
@@ -252,7 +252,7 @@ async def get_violation_duplicates(
         db = get_db()
 
         # Verify parent exists
-        parent_query = "SELECT violation_id, status FROM violations WHERE violation_id = ?"
+        parent_query = "SELECT violation_id, status FROM violations WHERE violation_id = %s"
         parent = db.fetch_one(parent_query, (violation_id,))
 
         if not parent:
@@ -275,7 +275,7 @@ async def get_violation_duplicates(
                 s.timestamp as scan_timestamp
             FROM violations v
             JOIN scans s ON v.scan_id = s.scan_id
-            WHERE v.parent_violation_id = ?
+            WHERE v.parent_violation_id = %s
             ORDER BY v.created_at DESC
         """
         duplicates = db.execute_query(query, (violation_id,))
@@ -313,10 +313,10 @@ async def get_violations_summary(
         params = []
 
         if store_id:
-            where_clauses.append("s.store_id = ?")
+            where_clauses.append("s.store_id = %s")
             params.append(store_id)
 
-        where_clauses.append("date(v.created_at) >= date('now', ? || ' days')")
+        where_clauses.append("date(v.created_at) >= date('now', %s || ' days')")
         params.append(f'-{days}')
 
         where_str = " AND ".join(where_clauses) if where_clauses else "1=1"

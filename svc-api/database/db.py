@@ -90,7 +90,7 @@ db = Database()
 
 
 def init_db():
-    """Initialize database with schema - run all migrations in order"""
+    """Initialize database with schema - use consolidated schema for new databases"""
     # Check if database is already initialized
     try:
         with db.get_cursor() as cursor:
@@ -99,35 +99,32 @@ def init_db():
                 print("✅ Database already initialized, skipping migrations")
                 return
     except Exception as e:
-        print(f"Database not initialized, running migrations: {e}")
+        print(f"Database not initialized, running schema creation: {e}")
 
     migrations_dir = os.path.join(os.path.dirname(__file__), 'migrations')
 
-    # Get all .sql migration files and sort them
-    # Skip PostgreSQL-specific files (001_init_schema.sql without _sqlite suffix)
-    migration_files = sorted([
-        f for f in os.listdir(migrations_dir)
-        if f.endswith('.sql') and f[0].isdigit() and f != '001_init_schema.sql'
-    ])
+    # For fresh databases, use the consolidated schema
+    consolidated_schema = os.path.join(migrations_dir, '000_complete_schema_sqlite.sql')
+    if os.path.exists(consolidated_schema):
+        print("Running consolidated SQLite schema...")
+        db.run_migration(consolidated_schema)
+        print("✅ Database schema initialized successfully")
+    else:
+        # Fallback to individual migrations (for development/existing databases)
+        print("⚠️  Consolidated schema not found, using individual migrations")
+        migration_files = sorted([
+            f for f in os.listdir(migrations_dir)
+            if f.endswith('.sql') and f[0].isdigit() and f != '001_init_schema.sql'
+        ])
 
-    # Run migrations in order
-    for migration_file in migration_files:
-        migration_path = os.path.join(migrations_dir, migration_file)
-        if os.path.exists(migration_path):
-            # Check if tables already exist to avoid re-running migrations
-            # This is a simple check - in production, use a migrations table
-            if migration_file.startswith('001_'):
-                # Always run initial schema
-                db.run_migration(migration_path)
-            else:
-                # For other migrations, try to run them (they should be idempotent)
+        for migration_file in migration_files:
+            migration_path = os.path.join(migrations_dir, migration_file)
+            if os.path.exists(migration_path):
                 try:
                     db.run_migration(migration_path)
+                    print(f"✅ Applied migration: {migration_file}")
                 except Exception as e:
-                    # If migration fails (e.g., table already exists), continue
-                    print(f"⚠️  Migration {migration_file} already applied or failed: {e}")
-        else:
-            print(f"⚠️  Migration file not found: {migration_path}")
+                    print(f"⚠️  Migration {migration_file} failed: {e}")
 
 
 def get_db():
