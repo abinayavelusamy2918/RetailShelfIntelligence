@@ -203,6 +203,18 @@ async def startup_event():
         print(f"⚠️  Failed to initialize POG services: {e}")
         print("   POG matching will be disabled")
 
+@app.on_event("shutdown")
+async def shutdown_event():
+    """Close database connections on shutdown"""
+    if USE_CLOUD_SQL:
+        from database.db_postgres import db
+        db.close_all()
+        print("✅ Database connection pool closed")
+    else:
+        from database.db import db
+        db.close()
+        print("✅ Database connection closed")
+
 # CORS middleware - MUST be added before routes
 app.add_middleware(
     CORSMiddleware,
@@ -386,7 +398,7 @@ async def upload_image(
                     "scan_id": scan_id,
                     "store_id": store_id,
                     "category": "Cereals",
-                    "image_url": str(file_path)
+                    "image_url": image_url  # Use GCS URL instead of local file path
                 }
                 cv_response = await client.post(f'{cv_service_url}/predict', json=cv_payload)
                 cv_response.raise_for_status()
@@ -713,7 +725,7 @@ async def upload_image(
                         violations.append(Violation(
                             type=viol_type,
                             sku=sku,
-                            slot_id=viol.get('slot_id', ''),
+                            slot_id=viol.get('slot_id') or None,  # Normalize empty string to None
                             details=details
                         ))
 
@@ -929,12 +941,12 @@ async def upload_image(
                 try:
                     violation_id = f"{scan_id}_V{idx+1:03d}"
 
-                    # Extract slot_id from details if available
-                    slot_id = violation.slot_id
+                    # Extract slot_id from details if available, normalize to None if empty
+                    slot_id = violation.slot_id or None
                     if not slot_id and isinstance(violation.details, dict):
-                        slot_id = violation.details.get('expected_position', f"slot_{idx+1}")
-                    if not slot_id:
-                        slot_id = f"slot_{idx+1}"
+                        slot_id = violation.details.get('expected_position') or None
+                    # Only use fallback slot_id if still None (don't create slot_N for empty slots)
+                    # This allows PostgreSQL to handle NULL properly in dedup queries
 
                     # Determine severity based on violation type (matching action priority logic)
                     severity = 'medium'  # Default
@@ -962,7 +974,9 @@ async def upload_image(
                     # DEDUPLICATION LOGIC
                     # Check if this violation already exists as an open violation within last 24 hours
                     # Build query conditionally to avoid PostgreSQL type inference issues with NULL
-                    if shelf_id:
+                    # Build query based on presence of both shelf_id and slot_id
+                    if shelf_id and slot_id:
+                        # Both shelf_id and slot_id available
                         dedup_check_query = """
                             SELECT v.violation_id, v.created_at
                             FROM violations v
@@ -978,7 +992,24 @@ async def upload_image(
                             LIMIT 1
                         """
                         dedup_params = (store_id, shelf_id, violation.sku, slot_id, violation.type)
-                    else:
+                    elif shelf_id:
+                        # Only shelf_id available (no slot_id)
+                        dedup_check_query = """
+                            SELECT v.violation_id, v.created_at
+                            FROM violations v
+                            JOIN scans s ON v.scan_id = s.scan_id
+                            WHERE s.store_id = ?
+                            AND s.shelf_id = ?
+                            AND v.sku_id = ?
+                            AND v.violation_type = ?
+                            AND v.status = 'OPEN'
+                            AND v.created_at >= datetime('now', '-24 hours')
+                            ORDER BY v.created_at DESC
+                            LIMIT 1
+                        """
+                        dedup_params = (store_id, shelf_id, violation.sku, violation.type)
+                    elif slot_id:
+                        # Only slot_id available (no shelf_id)
                         dedup_check_query = """
                             SELECT v.violation_id, v.created_at
                             FROM violations v
@@ -993,6 +1024,21 @@ async def upload_image(
                             LIMIT 1
                         """
                         dedup_params = (store_id, violation.sku, slot_id, violation.type)
+                    else:
+                        # Neither shelf_id nor slot_id available
+                        dedup_check_query = """
+                            SELECT v.violation_id, v.created_at
+                            FROM violations v
+                            JOIN scans s ON v.scan_id = s.scan_id
+                            WHERE s.store_id = ?
+                            AND v.sku_id = ?
+                            AND v.violation_type = ?
+                            AND v.status = 'OPEN'
+                            AND v.created_at >= datetime('now', '-24 hours')
+                            ORDER BY v.created_at DESC
+                            LIMIT 1
+                        """
+                        dedup_params = (store_id, violation.sku, violation.type)
 
                     existing_violation = db.execute_one(dedup_check_query, dedup_params)
 
@@ -1334,7 +1380,7 @@ async def upload_video(
                     "scan_id": scan_id,
                     "store_id": store_id,
                     "category": "Cereals",
-                    "image_url": str(image_path)
+                    "image_url": image_url  # Use GCS URL instead of local file path
                 }
                 cv_response = await client.post(f'{cv_service_url}/predict', json=cv_payload)
                 cv_response.raise_for_status()
