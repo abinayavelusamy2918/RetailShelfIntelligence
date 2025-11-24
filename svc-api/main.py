@@ -1803,8 +1803,8 @@ async def upload_video(
             aisle=photos,
             category=photos,
             timestamp=client_dt_sgt.isoformat(),  # Store as SGT ISO string
-            image_url=f"/images/{filename}",
-            thumbnail_url=f"/images/{filename}",
+            image_url=f"/images/{image_filename}",
+            thumbnail_url=f"/images/{image_filename}",
             quality_status=quality_status,
             quality_metrics=quality_metrics,
             quality_hints=quality_hints,
