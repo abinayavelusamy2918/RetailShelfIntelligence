@@ -1402,7 +1402,7 @@ async def upload_video(
         # Step 2: POG Validation (reusing same logic as image upload)
         print(f"📋 Step 2: POG Validation")
         violations = []
-        final_violations = []
+        final_violations = []  # Initialize early to avoid undefined variable errors
         slots = []
 
         try:
@@ -1443,12 +1443,28 @@ async def upload_video(
                         for det in detections
                     ]
 
-                    matching_result = pog_matcher.match_detections_to_planogram(
+                    matched_slots, unmatched_slots, unexpected_detections = pog_matcher.match_detections_to_slots(
                         detections_dict,
-                        slots,
-                        store_id=store_id,
-                        category="Cereals"
+                        slots
                     )
+
+                    # Build violations from matching results
+                    matching_result = {
+                        'violations': []
+                    }
+                    for slot_id, slot_info in unmatched_slots.items():
+                        matching_result['violations'].append({
+                            'type': 'missing_product',
+                            'slot_id': slot_id,
+                            'expected_sku': slot_info.get('sku'),
+                            'message': f"Expected {slot_info.get('sku')} not found"
+                        })
+                    for det in unexpected_detections:
+                        matching_result['violations'].append({
+                            'type': 'unexpected_product',
+                            'sku': det.get('sku'),
+                            'message': f"Unexpected product {det.get('sku')} detected"
+                        })
 
                     if matching_result:
                         final_violations = matching_result.get('violations', [])
