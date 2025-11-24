@@ -1486,7 +1486,7 @@ async def upload_video(
                     quality_hints, total_detections, total_violations, processing_status, shelf_id
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """
-            db.execute_query(scan_insert_query, (
+            db.execute_update(scan_insert_query, (
                 scan_id,
                 store_id,
                 photos,
@@ -1530,7 +1530,7 @@ async def upload_video(
                     """
                     depth_count = getattr(detection, 'depth_count', 1)
 
-                    db.execute_query(detection_insert_query, (
+                    db.execute_update(detection_insert_query, (
                         detection_id,
                         scan_id,
                         detection.sku or 'UNKNOWN',

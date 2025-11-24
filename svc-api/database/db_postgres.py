@@ -12,26 +12,52 @@ class PostgreSQLDatabase:
 
     def __init__(self):
         self.connector = Connector()
-        self.connection = None
+        self._connection_pool = {}  # Store connections by thread/request ID
+        self._active_connections = []  # Track all active connections
+        self._pool_size = 10  # Maximum number of connections in pool
         self.instance_connection_name = os.getenv(
             'CLOUD_SQL_INSTANCE',
             'jovial-evening-479108-e1:asia-southeast1:retailshelf-db'
         )
         self.db_user = os.getenv('DB_USER', 'postgres')
-        self.db_password = os.getenv('DB_PASSWORD', 'RetailShelf2024!')
+        self.db_password = os.getenv('DB_PASSWORD', 'RetailShelf2024')
         self.db_name = os.getenv('DB_NAME', 'retailshelf')
 
     def connect(self):
-        """Create connection to Cloud SQL"""
-        # Always create a new connection for each request to avoid connection sharing issues
-        # This ensures each request has its own connection and errors don't affect other requests
-        return self.connector.connect(
+        """Get or create a pooled connection to Cloud SQL"""
+        import threading
+        thread_id = threading.get_ident()
+
+        # Reuse existing connection for this thread if available
+        if thread_id in self._connection_pool:
+            conn = self._connection_pool[thread_id]
+            # Test if connection is still alive
+            try:
+                cursor = conn.cursor()
+                cursor.execute("SELECT 1")
+                cursor.close()
+                return conn
+            except:
+                # Connection is dead, remove and create new one
+                del self._connection_pool[thread_id]
+                if conn in self._active_connections:
+                    self._active_connections.remove(conn)
+
+        # Create new connection
+        conn = self.connector.connect(
             self.instance_connection_name,
             "pg8000",
             user=self.db_user,
             password=self.db_password,
             db=self.db_name
         )
+
+        # Add to pool if space available
+        if len(self._active_connections) < self._pool_size:
+            self._connection_pool[thread_id] = conn
+            self._active_connections.append(conn)
+
+        return conn
 
     def _convert_query(self, query):
         """Convert SQLite query syntax to PostgreSQL syntax"""
@@ -52,8 +78,8 @@ class PostgreSQLDatabase:
 
     @contextmanager
     def get_cursor(self):
-        """Context manager for database cursor"""
-        conn = self.connect()
+        """Context manager for database cursor - connection is reused, not closed"""
+        conn = self.connect()  # Gets pooled connection
         cursor = conn.cursor()
         try:
             yield cursor
@@ -63,7 +89,7 @@ class PostgreSQLDatabase:
             raise e
         finally:
             cursor.close()
-            conn.close()  # Always close the connection after use
+            # DON'T close connection - keep it in the pool for reuse
 
     def execute_one(self, query, params=()):
         """Execute query and return one result"""
@@ -159,12 +185,21 @@ class PostgreSQLDatabase:
                         print(f"Statement: {statement[:100]}...")
                         raise
 
-    def close(self):
-        """Close database connection"""
-        if self.connection:
-            self.connection.close()
+    def close_all(self):
+        """Close all pooled connections - call on app shutdown"""
+        for conn in self._active_connections:
+            try:
+                conn.close()
+            except:
+                pass
+        self._active_connections.clear()
+        self._connection_pool.clear()
         if self.connector:
             self.connector.close()
+
+    def close(self):
+        """Close database connection (legacy method, now calls close_all)"""
+        self.close_all()
 
 # Global database instance
 db = PostgreSQLDatabase()
