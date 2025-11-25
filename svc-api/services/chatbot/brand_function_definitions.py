@@ -1,188 +1,121 @@
 """
-Function definitions for Brand Manager AI Chatbot.
-These functions map to brand analytics endpoints in the RetailShelf API.
+Brand-specific function definitions for OpenAI GPT-4 function calling
+These functions allow the chatbot to query brand analytics data
 """
 
+import os
 import httpx
-from typing import Dict, Any
+from typing import Dict, Any, List
 
-# Tool definitions for Brand Manager chatbot
-BRAND_TOOLS = [
+
+# Base URL for internal API calls
+API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000")
+
+
+# Available functions for brand analytics chatbot
+BRAND_AVAILABLE_TOOLS = [
     {
         "type": "function",
         "function": {
             "name": "get_brand_dashboard",
-            "description": "Get comprehensive brand dashboard metrics including share of shelf, compliance, OOS rate, revenue, and store performance rankings",
+            "description": "Get complete brand dashboard overview with KPIs, compliance, OOS metrics, and revenue. Use this for general brand performance questions.",
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "brand_id": {
+                        "type": "string",
+                        "description": "Brand identifier (e.g., 'Great Grains', 'Sunshine Snacks')"
+                    },
                     "days": {
                         "type": "integer",
-                        "description": "Number of days to analyze. Defaults to 7"
-                    },
-                    "store_id": {
-                        "type": "string",
-                        "description": "Optional filter by specific store. Omit for all stores"
+                        "description": "Number of days to analyze (default: 7)",
+                        "default": 7
                     }
-                }
+                },
+                "required": ["brand_id"]
             }
         }
     },
     {
         "type": "function",
         "function": {
-            "name": "get_sku_performance",
-            "description": "Get SKU-level performance metrics showing expected facings, actual facings, facing loss, OOS percentage, and revenue for each product SKU",
+            "name": "get_brand_sku_performance",
+            "description": "Get detailed SKU-level performance metrics for the brand. Use this when asked about specific products or SKU issues.",
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "brand_id": {
+                        "type": "string",
+                        "description": "Brand identifier"
+                    },
                     "days": {
                         "type": "integer",
-                        "description": "Number of days for revenue calculation. Defaults to 7"
-                    },
-                    "sort_by": {
-                        "type": "string",
-                        "enum": ["revenue", "facing_loss", "oos_pct"],
-                        "description": "Sort results by revenue, facing_loss, or oos_pct. Defaults to revenue"
-                    },
-                    "store_id": {
-                        "type": "string",
-                        "description": "Optional filter by specific store"
+                        "description": "Number of days to analyze (default: 7)",
+                        "default": 7
                     }
-                }
+                },
+                "required": ["brand_id"]
             }
         }
     },
     {
         "type": "function",
         "function": {
-            "name": "get_brand_shelf_share",
-            "description": "Get brand share of shelf metrics showing facings and shelf space compared to competitors",
+            "name": "get_brand_store_rankings",
+            "description": "Get top and bottom performing stores for the brand. Use this when asked about which stores need attention or are performing well.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "from_date": {
+                    "brand_id": {
                         "type": "string",
-                        "description": "Start date in YYYY-MM-DD format. Optional, defaults to 30 days ago"
+                        "description": "Brand identifier"
                     },
-                    "to_date": {
-                        "type": "string",
-                        "description": "End date in YYYY-MM-DD format. Optional, defaults to today"
-                    },
-                    "store_id": {
-                        "type": "string",
-                        "description": "Optional filter by specific store"
-                    }
-                }
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "get_brand_compliance",
-            "description": "Get brand compliance metrics showing compliance scores and violation counts across stores",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "from_date": {
-                        "type": "string",
-                        "description": "Start date in YYYY-MM-DD format. Optional"
-                    },
-                    "to_date": {
-                        "type": "string",
-                        "description": "End date in YYYY-MM-DD format. Optional"
-                    },
-                    "store_id": {
-                        "type": "string",
-                        "description": "Optional filter by specific store"
-                    }
-                }
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "get_brand_oos",
-            "description": "Get out-of-stock metrics for the brand including OOS rate, SKU counts, and trends",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "from_date": {
-                        "type": "string",
-                        "description": "Start date in YYYY-MM-DD format. Optional"
-                    },
-                    "to_date": {
-                        "type": "string",
-                        "description": "End date in YYYY-MM-DD format. Optional"
-                    },
-                    "store_id": {
-                        "type": "string",
-                        "description": "Optional filter by specific store"
-                    }
-                }
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "get_brand_sales",
-            "description": "Get sales metrics for the brand including revenue, units sold, transactions, and average values",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "from_date": {
-                        "type": "string",
-                        "description": "Start date in YYYY-MM-DD format. Optional"
-                    },
-                    "to_date": {
-                        "type": "string",
-                        "description": "End date in YYYY-MM-DD format. Optional"
-                    },
-                    "store_id": {
-                        "type": "string",
-                        "description": "Optional filter by specific store"
-                    }
-                }
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "get_store_rankings",
-            "description": "Get stores ranked by various brand performance metrics like overall score, compliance, OOS rate, share of shelf, and revenue",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "sort_by": {
-                        "type": "string",
-                        "enum": ["overall_score", "compliance", "oos", "share", "revenue"],
-                        "description": "Sort stores by the specified metric. Defaults to overall_score"
-                    }
-                }
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "get_lost_sales_estimate",
-            "description": "Estimate lost sales revenue due to out-of-stock events and poor shelf execution",
-            "parameters": {
-                "type": "object",
-                "properties": {
                     "days": {
                         "type": "integer",
-                        "description": "Number of days to analyze. Defaults to 30"
-                    },
-                    "store_id": {
-                        "type": "string",
-                        "description": "Optional filter by specific store"
+                        "description": "Number of days to analyze (default: 7)",
+                        "default": 7
                     }
-                }
+                },
+                "required": ["brand_id"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_brand_oos_impact",
+            "description": "Get out-of-stock impact analysis showing revenue loss. Use when asked about OOS, stockouts, or lost revenue.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "brand_id": {
+                        "type": "string",
+                        "description": "Brand identifier"
+                    },
+                    "days": {
+                        "type": "integer",
+                        "description": "Number of days to analyze (default: 7)",
+                        "default": 7
+                    }
+                },
+                "required": ["brand_id"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_brand_compliance_breakdown",
+            "description": "Get detailed compliance breakdown by violation type. Use when asked about compliance issues or violations.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "brand_id": {
+                        "type": "string",
+                        "description": "Brand identifier"
+                    }
+                },
+                "required": ["brand_id"]
             }
         }
     }
@@ -194,151 +127,63 @@ async def execute_brand_function(
     args: Dict[str, Any],
     brand_id: str,
     access_token: str
-) -> Dict[str, Any]:
+) -> Any:
     """
-    Execute brand analytics function by calling brand API endpoints.
+    Execute a brand analytics function by calling the internal API
 
     Args:
         function_name: Name of the function to execute
-        args: Arguments provided by GPT
-        brand_id: Brand ID from the request
-        access_token: JWT token for authentication
+        args: Function arguments
+        brand_id: Brand identifier
+        access_token: JWT access token for authentication
 
     Returns:
-        Data from the brand analytics endpoint
+        Function result data
     """
 
-    base_url = "http://localhost:8000"
-    headers = {"Authorization": f"Bearer {access_token}"}
+    # Map function names to API endpoints
+    function_map = {
+        "get_brand_dashboard": f"{API_BASE_URL}/brand/{brand_id}/dashboard",
+        "get_brand_sku_performance": f"{API_BASE_URL}/brand/{brand_id}/sku-performance",
+        "get_brand_store_rankings": f"{API_BASE_URL}/brand/{brand_id}/store-rankings",
+        "get_brand_oos_impact": f"{API_BASE_URL}/brand/{brand_id}/oos-impact",
+        "get_brand_compliance_breakdown": f"{API_BASE_URL}/brand/{brand_id}/compliance-breakdown"
+    }
+
+    if function_name not in function_map:
+        return {"error": f"Unknown function: {function_name}"}
+
+    endpoint = function_map[function_name]
+
+    # Build query parameters
+    params = {}
+    if "days" in args:
+        params["days"] = args["days"]
 
     try:
+        print(f"[BRAND CHATBOT] Calling internal API: {endpoint}")
+        print(f"[BRAND CHATBOT] Query params: {params}")
+
         async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(
+                endpoint,
+                params=params,
+                headers={"Authorization": f"Bearer {access_token}"}
+            )
 
-            if function_name == "get_brand_dashboard":
-                params = {}
-                if "days" in args:
-                    params["days"] = args["days"]
-                if "store_id" in args:
-                    params["store_id"] = args["store_id"]
+            print(f"[BRAND CHATBOT] API response status: {response.status_code}")
 
-                response = await client.get(
-                    f"{base_url}/brand/{brand_id}/dashboard",
-                    params=params,
-                    headers=headers
-                )
-                return response.json()
-
-            elif function_name == "get_sku_performance":
-                params = {}
-                if "days" in args:
-                    params["days"] = args["days"]
-                if "sort_by" in args:
-                    params["sort_by"] = args["sort_by"]
-                if "store_id" in args:
-                    params["store_id"] = args["store_id"]
-
-                response = await client.get(
-                    f"{base_url}/brand/{brand_id}/sku-performance",
-                    params=params,
-                    headers=headers
-                )
-                return response.json()
-
-            elif function_name == "get_brand_shelf_share":
-                params = {}
-                if "from_date" in args:
-                    params["from_date"] = args["from_date"]
-                if "to_date" in args:
-                    params["to_date"] = args["to_date"]
-                if "store_id" in args:
-                    params["store_id"] = args["store_id"]
-
-                response = await client.get(
-                    f"{base_url}/brand/{brand_id}/shelf-share",
-                    params=params,
-                    headers=headers
-                )
-                return response.json()
-
-            elif function_name == "get_brand_compliance":
-                params = {}
-                if "from_date" in args:
-                    params["from_date"] = args["from_date"]
-                if "to_date" in args:
-                    params["to_date"] = args["to_date"]
-                if "store_id" in args:
-                    params["store_id"] = args["store_id"]
-
-                response = await client.get(
-                    f"{base_url}/brand/{brand_id}/compliance",
-                    params=params,
-                    headers=headers
-                )
-                return response.json()
-
-            elif function_name == "get_brand_oos":
-                params = {}
-                if "from_date" in args:
-                    params["from_date"] = args["from_date"]
-                if "to_date" in args:
-                    params["to_date"] = args["to_date"]
-                if "store_id" in args:
-                    params["store_id"] = args["store_id"]
-
-                response = await client.get(
-                    f"{base_url}/brand/{brand_id}/oos",
-                    params=params,
-                    headers=headers
-                )
-                return response.json()
-
-            elif function_name == "get_brand_sales":
-                params = {}
-                if "from_date" in args:
-                    params["from_date"] = args["from_date"]
-                if "to_date" in args:
-                    params["to_date"] = args["to_date"]
-                if "store_id" in args:
-                    params["store_id"] = args["store_id"]
-
-                response = await client.get(
-                    f"{base_url}/brand/{brand_id}/sales",
-                    params=params,
-                    headers=headers
-                )
-                return response.json()
-
-            elif function_name == "get_store_rankings":
-                params = {}
-                if "sort_by" in args:
-                    params["sort_by"] = args["sort_by"]
-
-                response = await client.get(
-                    f"{base_url}/brand/{brand_id}/store-ranking",
-                    params=params,
-                    headers=headers
-                )
-                return response.json()
-
-            elif function_name == "get_lost_sales_estimate":
-                params = {}
-                if "days" in args:
-                    params["days"] = args["days"]
-                if "store_id" in args:
-                    params["store_id"] = args["store_id"]
-
-                response = await client.get(
-                    f"{base_url}/brand/{brand_id}/lost-sales",
-                    params=params,
-                    headers=headers
-                )
-                return response.json()
-
+            if response.status_code == 200:
+                data = response.json()
+                print(f"[BRAND CHATBOT] API returned data: {type(data).__name__}")
+                return data
             else:
-                return {"error": f"Unknown function: {function_name}"}
+                error_detail = response.text
+                print(f"[BRAND CHATBOT] API error: {error_detail}")
+                return {"error": f"Brand analytics API error: {error_detail}"}
 
-    except httpx.TimeoutException:
-        return {"error": "Request timed out"}
     except Exception as e:
-        print(f"[BRAND CHATBOT ERROR] Function execution failed: {str(e)}")
-        return {"error": str(e)}
+        print(f"[BRAND CHATBOT] Exception calling API: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        return {"error": f"Brand analytics {function_name.replace('_', ' ')} error: {str(e)}"}

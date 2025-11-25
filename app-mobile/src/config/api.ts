@@ -2,11 +2,14 @@ import Constants from 'expo-constants';
 
 // API Configuration
 export const API_CONFIG = {
-  // Local development (using local API with Cloud SQL):
-  BASE_URL: 'http://192.168.18.85:8000',  // Local network IP
+  // Production: GCP Cloud Run with Cloud SQL PostgreSQL
+  BASE_URL: 'https://retailshelf-api-660611018126.asia-southeast1.run.app',
 
-  // Production: GCP Cloud Run with Cloud SQL PostgreSQL (commented out for testing)
-  //BASE_URL: 'https://retailshelf-api-660611018126.asia-southeast1.run.app',
+  // Old URL (deprecated):
+  //BASE_URL: 'https://retailshelf-api-ndve7dgc4a-as.a.run.app',
+
+  // Local development (commented out):
+  //BASE_URL: 'http://192.168.18.85:8000',  // Local network IP
 
   // Other local IPs (commented out):
   //BASE_URL: 'http://172.20.10.13:8000',  // Old IP

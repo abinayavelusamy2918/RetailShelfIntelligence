@@ -8,6 +8,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query, Depends, Form
 from database import Database, get_db
 from auth import CurrentUser, get_current_user, verify_store_access
+from storage_helper import convert_local_path_to_signed_url
 
 router = APIRouter(tags=["scans"])
 
@@ -142,6 +143,12 @@ async def get_scans(
             scan['completed_actions'] = action_counts['completed_actions'] or 0
             scan['pending_actions'] = action_counts['pending_actions'] or 0
 
+            # Convert local image paths to signed Cloud Storage URLs
+            if scan.get('image_url'):
+                scan['image_url'] = convert_local_path_to_signed_url(scan['image_url'])
+            if scan.get('thumbnail_url'):
+                scan['thumbnail_url'] = convert_local_path_to_signed_url(scan['thumbnail_url'])
+
         return {
             "scans": scans,
             "total": total,
@@ -247,6 +254,12 @@ async def get_scan_detail(
                 rec['details'] = {}
 
         scan['recommendations'] = recommendations
+
+        # Convert local image paths to signed Cloud Storage URLs
+        if scan.get('image_url'):
+            scan['image_url'] = convert_local_path_to_signed_url(scan['image_url'])
+        if scan.get('thumbnail_url'):
+            scan['thumbnail_url'] = convert_local_path_to_signed_url(scan['thumbnail_url'])
 
         return scan
 

@@ -27,7 +27,7 @@ export default function ShelfAnalytics({ storeId, startDate, endDate, loading: p
 
       try {
         const token = localStorage.getItem('access_token');
-        const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+        const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
 
         console.log('Fetching shelf analytics:', { storeId, startDate, endDate });
 

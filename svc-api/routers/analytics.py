@@ -1173,6 +1173,8 @@ async def get_violation_breakdown(
 async def get_time_comparison(
     store_id: Optional[str] = Query(None),
     metric: str = Query("actions", regex="^(actions|compliance|violations|resolution_time|restock_compliance|planogram_compliance)$"),
+    from_date: Optional[str] = Query(None),
+    to_date: Optional[str] = Query(None),
     current_user: CurrentUser = Depends(get_current_user),
     db: Database = Depends(get_db)
 ):
@@ -1182,13 +1184,15 @@ async def get_time_comparison(
     Query parameters:
     - store_id: Optional filter by store
     - metric: Metric to compare (actions, compliance, violations, resolution_time, restock_compliance, planogram_compliance)
+    - from_date: Optional start date (YYYY-MM-DD) - if provided with to_date, compares selected period vs previous period
+    - to_date: Optional end date (YYYY-MM-DD) - if provided with from_date, compares selected period vs previous period
 
     Returns:
-    - current_week: Current week value
-    - previous_week: Previous week value
+    - current_week: Current week value (or selected period if dates provided)
+    - previous_week: Previous week value (or previous period if dates provided)
     - week_over_week_change: Percentage change (or null if insufficient data)
-    - current_month: Current month value
-    - previous_month: Previous month value
+    - current_month: Current month value (not used when dates provided)
+    - previous_month: Previous month value (not used when dates provided)
     - month_over_month_change: Percentage change (or null if insufficient data)
     """
     try:
@@ -1213,106 +1217,215 @@ async def get_time_comparison(
 
         where_str = " AND " + " AND ".join(where_clauses) if where_clauses else ""
 
+        # Calculate date ranges based on user input or defaults
+        from datetime import datetime, timedelta
+
+        if from_date and to_date:
+            # Use provided date range
+            end_dt = datetime.strptime(to_date, '%Y-%m-%d')
+            start_dt = datetime.strptime(from_date, '%Y-%m-%d')
+            date_range_days = (end_dt - start_dt).days
+
+            # Calculate previous period of same length for comparison
+            prev_end_dt = start_dt - timedelta(days=1)
+            prev_start_dt = prev_end_dt - timedelta(days=date_range_days)
+
+            # PostgreSQL-compatible date literals
+            current_start = start_dt.strftime('%Y-%m-%d')
+            current_end = end_dt.strftime('%Y-%m-%d 23:59:59')
+            previous_start = prev_start_dt.strftime('%Y-%m-%d')
+            previous_end = prev_end_dt.strftime('%Y-%m-%d 23:59:59')
+        else:
+            # Fallback to 7/14 day intervals (original behavior)
+            current_start = "(CURRENT_DATE - INTERVAL '7 days')"
+            current_end = "CURRENT_TIMESTAMP"
+            previous_start = "(CURRENT_DATE - INTERVAL '14 days')"
+            previous_end = "(CURRENT_DATE - INTERVAL '7 days')"
+
         if metric == "actions":
-            query = f"""
-                SELECT
-                    SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '7 days' THEN 1 ELSE 0 END) as current_week,
-                    SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '7 days' THEN 1 ELSE 0 END) as previous_week,
-                    SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '30 days' THEN 1 ELSE 0 END) as current_month,
-                    SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '30 days' THEN 1 ELSE 0 END) as previous_month
-                FROM actions
-                WHERE 1=1 {where_str}
-            """
+            if from_date and to_date:
+                query = f"""
+                    SELECT
+                        SUM(CASE WHEN created_at >= '{current_start}' AND created_at <= '{current_end}' THEN 1 ELSE 0 END) as current_week,
+                        SUM(CASE WHEN created_at >= '{previous_start}' AND created_at <= '{previous_end}' THEN 1 ELSE 0 END) as previous_week,
+                        0 as current_month,
+                        0 as previous_month
+                    FROM actions
+                    WHERE 1=1 {where_str}
+                """
+            else:
+                query = f"""
+                    SELECT
+                        SUM(CASE WHEN created_at >= {current_start} THEN 1 ELSE 0 END) as current_week,
+                        SUM(CASE WHEN created_at >= {previous_start} AND created_at < {previous_end} THEN 1 ELSE 0 END) as previous_week,
+                        SUM(CASE WHEN created_at >= NOW() - INTERVAL '30 days' THEN 1 ELSE 0 END) as current_month,
+                        SUM(CASE WHEN created_at >= NOW() - INTERVAL '60 days' AND created_at < NOW() - INTERVAL '30 days' THEN 1 ELSE 0 END) as previous_month
+                    FROM actions
+                    WHERE 1=1 {where_str}
+                """
         elif metric == "compliance":
             # Calculate overall compliance as percentage of all completed actions (matching restock/planogram logic)
             # This aggregates both restock and planogram compliance
-            query = f"""
-                SELECT
-                    ROUND(CAST(
-                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '7 days' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '7 days' THEN 1 ELSE 0 END), 0)
-                    AS NUMERIC), 1) as current_week,
-                    ROUND(CAST(
-                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '7 days' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '7 days' THEN 1 ELSE 0 END), 0)
-                    AS NUMERIC), 1) as previous_week,
-                    ROUND(CAST(
-                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '30 days' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '30 days' THEN 1 ELSE 0 END), 0)
-                    AS NUMERIC), 1) as current_month,
-                    ROUND(CAST(
-                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '30 days' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '30 days' THEN 1 ELSE 0 END), 0)
-                    AS NUMERIC), 1) as previous_month
-                FROM actions
-                WHERE 1=1 {where_str}
-            """
+            if from_date and to_date:
+                query = f"""
+                    SELECT
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= '{current_start}' AND created_at <= '{current_end}' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= '{current_start}' AND created_at <= '{current_end}' THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as current_week,
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= '{previous_start}' AND created_at <= '{previous_end}' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= '{previous_start}' AND created_at <= '{previous_end}' THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as previous_week,
+                        0 as current_month,
+                        0 as previous_month
+                    FROM actions
+                    WHERE 1=1 {where_str}
+                """
+            else:
+                query = f"""
+                    SELECT
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= {current_start} AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= {current_start} THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as current_week,
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= {previous_start} AND created_at < {previous_end} AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= {previous_start} AND created_at < {previous_end} THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as previous_week,
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= NOW() - INTERVAL '30 days' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= NOW() - INTERVAL '30 days' THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as current_month,
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= NOW() - INTERVAL '60 days' AND created_at < NOW() - INTERVAL '30 days' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= NOW() - INTERVAL '60 days' AND created_at < NOW() - INTERVAL '30 days' THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as previous_month
+                    FROM actions
+                    WHERE 1=1 {where_str}
+                """
         elif metric == "violations":
-            query = f"""
-                SELECT
-                    SUM(CASE WHEN DATE(s.timestamp) >= CURRENT_DATE - INTERVAL '7 days' THEN s.total_violations ELSE 0 END) as current_week,
-                    SUM(CASE WHEN DATE(s.timestamp) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(s.timestamp) < CURRENT_DATE - INTERVAL '7 days' THEN s.total_violations ELSE 0 END) as previous_week,
-                    SUM(CASE WHEN DATE(s.timestamp) >= CURRENT_DATE - INTERVAL '30 days' THEN s.total_violations ELSE 0 END) as current_month,
-                    SUM(CASE WHEN DATE(s.timestamp) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(s.timestamp) < CURRENT_DATE - INTERVAL '30 days' THEN s.total_violations ELSE 0 END) as previous_month
-                FROM scans s
-                WHERE 1=1 {where_str.replace('store_id', 's.store_id')}
-            """
+            if from_date and to_date:
+                query = f"""
+                    SELECT
+                        SUM(CASE WHEN s.timestamp >= '{current_start}' AND s.timestamp <= '{current_end}' THEN s.total_violations ELSE 0 END) as current_week,
+                        SUM(CASE WHEN s.timestamp >= '{previous_start}' AND s.timestamp <= '{previous_end}' THEN s.total_violations ELSE 0 END) as previous_week,
+                        0 as current_month,
+                        0 as previous_month
+                    FROM scans s
+                    WHERE 1=1 {where_str.replace('store_id', 's.store_id')}
+                """
+            else:
+                query = f"""
+                    SELECT
+                        SUM(CASE WHEN s.timestamp >= {current_start} THEN s.total_violations ELSE 0 END) as current_week,
+                        SUM(CASE WHEN s.timestamp >= {previous_start} AND s.timestamp < {previous_end} THEN s.total_violations ELSE 0 END) as previous_week,
+                        SUM(CASE WHEN s.timestamp >= NOW() - INTERVAL '30 days' THEN s.total_violations ELSE 0 END) as current_month,
+                        SUM(CASE WHEN s.timestamp >= NOW() - INTERVAL '60 days' AND s.timestamp < NOW() - INTERVAL '30 days' THEN s.total_violations ELSE 0 END) as previous_month
+                    FROM scans s
+                    WHERE 1=1 {where_str.replace('store_id', 's.store_id')}
+                """
         elif metric == "resolution_time":
-            query = f"""
-                SELECT
-                    ROUND(CAST(AVG(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '7 days' AND status = 'DONE' THEN ((CAST(completed_at AS DATE) - CAST(created_at AS DATE))) * 24 END) AS NUMERIC), 1) as current_week,
-                    ROUND(CAST(AVG(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '7 days' AND status = 'DONE' THEN ((CAST(completed_at AS DATE) - CAST(created_at AS DATE))) * 24 END) AS NUMERIC), 1) as previous_week,
-                    ROUND(CAST(AVG(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '30 days' AND status = 'DONE' THEN ((CAST(completed_at AS DATE) - CAST(created_at AS DATE))) * 24 END) AS NUMERIC), 1) as current_month,
-                    ROUND(CAST(AVG(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '30 days' AND status = 'DONE' THEN ((CAST(completed_at AS DATE) - CAST(created_at AS DATE))) * 24 END) AS NUMERIC), 1) as previous_month
-                FROM actions
-                WHERE 1=1 {where_str}
-            """
+            if from_date and to_date:
+                query = f"""
+                    SELECT
+                        ROUND(CAST(AVG(CASE WHEN created_at >= '{current_start}' AND created_at <= '{current_end}' AND status = 'DONE' THEN ((CAST(completed_at AS DATE) - CAST(created_at AS DATE))) * 24 END) AS NUMERIC), 1) as current_week,
+                        ROUND(CAST(AVG(CASE WHEN created_at >= '{previous_start}' AND created_at <= '{previous_end}' AND status = 'DONE' THEN ((CAST(completed_at AS DATE) - CAST(created_at AS DATE))) * 24 END) AS NUMERIC), 1) as previous_week,
+                        0 as current_month,
+                        0 as previous_month
+                    FROM actions
+                    WHERE 1=1 {where_str}
+                """
+            else:
+                query = f"""
+                    SELECT
+                        ROUND(CAST(AVG(CASE WHEN created_at >= {current_start} AND status = 'DONE' THEN ((CAST(completed_at AS DATE) - CAST(created_at AS DATE))) * 24 END) AS NUMERIC), 1) as current_week,
+                        ROUND(CAST(AVG(CASE WHEN created_at >= {previous_start} AND created_at < {previous_end} AND status = 'DONE' THEN ((CAST(completed_at AS DATE) - CAST(created_at AS DATE))) * 24 END) AS NUMERIC), 1) as previous_week,
+                        ROUND(CAST(AVG(CASE WHEN created_at >= NOW() - INTERVAL '30 days' AND status = 'DONE' THEN ((CAST(completed_at AS DATE) - CAST(created_at AS DATE))) * 24 END) AS NUMERIC), 1) as current_month,
+                        ROUND(CAST(AVG(CASE WHEN created_at >= NOW() - INTERVAL '60 days' AND created_at < NOW() - INTERVAL '30 days' AND status = 'DONE' THEN ((CAST(completed_at AS DATE) - CAST(created_at AS DATE))) * 24 END) AS NUMERIC), 1) as previous_month
+                    FROM actions
+                    WHERE 1=1 {where_str}
+                """
         elif metric == "restock_compliance":
             # Calculate restock compliance as percentage of completed RESTOCK actions
-            query = f"""
-                SELECT
-                    ROUND(CAST(
-                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '7 days' AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '7 days' AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0)
-                    AS NUMERIC), 1) as current_week,
-                    ROUND(CAST(
-                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '7 days' AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '7 days' AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0)
-                    AS NUMERIC), 1) as previous_week,
-                    ROUND(CAST(
-                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '30 days' AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '30 days' AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0)
-                    AS NUMERIC), 1) as current_month,
-                    ROUND(CAST(
-                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '30 days' AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '30 days' AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0)
-                    AS NUMERIC), 1) as previous_month
-                FROM actions
-                WHERE 1=1 {where_str}
-            """
+            if from_date and to_date:
+                query = f"""
+                    SELECT
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= '{current_start}' AND created_at <= '{current_end}' AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= '{current_start}' AND created_at <= '{current_end}' AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as current_week,
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= '{previous_start}' AND created_at <= '{previous_end}' AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= '{previous_start}' AND created_at <= '{previous_end}' AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as previous_week,
+                        0 as current_month,
+                        0 as previous_month
+                    FROM actions
+                    WHERE 1=1 {where_str}
+                """
+            else:
+                query = f"""
+                    SELECT
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= {current_start} AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= {current_start} AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as current_week,
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= {previous_start} AND created_at < {previous_end} AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= {previous_start} AND created_at < {previous_end} AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as previous_week,
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= NOW() - INTERVAL '30 days' AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= NOW() - INTERVAL '30 days' AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as current_month,
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= NOW() - INTERVAL '60 days' AND created_at < NOW() - INTERVAL '30 days' AND action_type = 'RESTOCK' AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= NOW() - INTERVAL '60 days' AND created_at < NOW() - INTERVAL '30 days' AND action_type = 'RESTOCK' THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as previous_month
+                    FROM actions
+                    WHERE 1=1 {where_str}
+                """
         elif metric == "planogram_compliance":
             # Calculate planogram compliance as percentage of completed planogram actions (MOVE, REPOSITION, REMOVE_OR_RELOCATE, ADD_FACINGS)
-            query = f"""
-                SELECT
-                    ROUND(CAST(
-                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '7 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '7 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0)
-                    AS NUMERIC), 1) as current_week,
-                    ROUND(CAST(
-                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '7 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '14 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '7 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0)
-                    AS NUMERIC), 1) as previous_week,
-                    ROUND(CAST(
-                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '30 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '30 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0)
-                    AS NUMERIC), 1) as current_month,
-                    ROUND(CAST(
-                        CAST(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '30 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
-                        NULLIF(SUM(CASE WHEN DATE(created_at) >= CURRENT_DATE - INTERVAL '60 days' AND DATE(created_at) < CURRENT_DATE - INTERVAL '30 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0)
-                    AS NUMERIC), 1) as previous_month
-                FROM actions
-                WHERE 1=1 {where_str}
-            """
+            if from_date and to_date:
+                query = f"""
+                    SELECT
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= '{current_start}' AND created_at <= '{current_end}' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= '{current_start}' AND created_at <= '{current_end}' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as current_week,
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= '{previous_start}' AND created_at <= '{previous_end}' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= '{previous_start}' AND created_at <= '{previous_end}' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as previous_week,
+                        0 as current_month,
+                        0 as previous_month
+                    FROM actions
+                    WHERE 1=1 {where_str}
+                """
+            else:
+                query = f"""
+                    SELECT
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= {current_start} AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= {current_start} AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as current_week,
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= {previous_start} AND created_at < {previous_end} AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= {previous_start} AND created_at < {previous_end} AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as previous_week,
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= NOW() - INTERVAL '30 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= NOW() - INTERVAL '30 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as current_month,
+                        ROUND(CAST(
+                            CAST(SUM(CASE WHEN created_at >= NOW() - INTERVAL '60 days' AND created_at < NOW() - INTERVAL '30 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') AND status = 'DONE' THEN 1 ELSE 0 END) AS FLOAT) * 100 /
+                            NULLIF(SUM(CASE WHEN created_at >= NOW() - INTERVAL '60 days' AND created_at < NOW() - INTERVAL '30 days' AND action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS') THEN 1 ELSE 0 END), 0)
+                        AS NUMERIC), 1) as previous_month
+                    FROM actions
+                    WHERE 1=1 {where_str}
+                """
 
         result = db.execute_one(query, tuple(params) if params else None)
 
@@ -1627,3 +1740,4 @@ async def get_regional_benchmarks(
     except Exception as e:
         print(f"❌ Regional benchmarks error: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Failed to fetch regional benchmarks: {str(e)}")
+# Build timestamp: Tue Nov 25 02:49:25 +08 2025

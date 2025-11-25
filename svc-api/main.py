@@ -637,7 +637,7 @@ async def upload_image(
                                 expected_sku = slot.get('expected_sku') or slot.get('sku')
                                 if expected_sku:
                                     # Support depth stacking: each slot can hold multiple products in depth
-                                    expected_depth = slot.get('expected_depth', 1)  # Default to 1 if not specified
+                                    expected_depth = slot.get('expected_depth', 1)  # Default to 1 for single facing
                                     expected_products.append({
                                         'sku_id': expected_sku,  # CV service expects 'sku_id' not 'sku'
                                         'slot_id': slot.get('slot_id'),  # Add slot_id for misplaced detection
@@ -1606,7 +1606,7 @@ async def upload_video(
                                 expected_sku = slot.get('expected_sku') or slot.get('sku')
                                 if expected_sku:
                                     # Support depth stacking: each slot can hold multiple products in depth
-                                    expected_depth = slot.get('expected_depth', 1)  # Default to 1 if not specified
+                                    expected_depth = slot.get('expected_depth', 1)  # Default to 1 for single facing
                                     expected_products.append({
                                         'sku_id': expected_sku,  # CV service expects 'sku_id' not 'sku'
                                         'slot_id': slot.get('slot_id'),  # Add slot_id for misplaced detection

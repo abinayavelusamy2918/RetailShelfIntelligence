@@ -91,14 +91,51 @@ export default function PlaygroundScreen({ navigation }: any) {
 
       // Step 1: Load and download the bundled asset to get a local URI
       const assetModule = sample.type === 'video' ? sample.fileSource : sample.thumbnailSource;
+
+      if (!assetModule) {
+        throw new Error(
+          `Asset file not found for ${sample.title}.\n\n` +
+          `This may be due to:\n` +
+          `• Video files not being bundled by Metro\n` +
+          `• Missing metro.config.js configuration\n\n` +
+          `Please restart Expo with: expo start --clear`
+        );
+      }
+
       const asset = Asset.fromModule(assetModule);
+      console.log(`[Playground] Asset module loaded:`, {
+        name: asset.name,
+        type: asset.type,
+        downloaded: asset.downloaded
+      });
 
       if (!asset.downloaded) {
         console.log('[Playground] Downloading asset...');
-        await asset.downloadAsync();
+        try {
+          await asset.downloadAsync();
+          console.log('[Playground] Asset downloaded successfully');
+        } catch (downloadError: any) {
+          console.error('[Playground] Asset download failed:', downloadError);
+          throw new Error(
+            `Failed to load ${sample.type} asset.\n\n` +
+            `Error: ${downloadError.message}\n\n` +
+            `If this is a video, ensure metro.config.js includes video extensions and restart with:\n` +
+            `expo start --clear`
+          );
+        }
       }
 
       const localUri = asset.localUri || asset.uri;
+
+      if (!localUri) {
+        throw new Error(
+          `Could not resolve local URI for ${sample.title}.\n\n` +
+          `The asset may not be properly bundled. Try:\n` +
+          `1. Check that the file exists in assets/samples/\n` +
+          `2. Restart Expo: expo start --clear`
+        );
+      }
+
       console.log(`[Playground] Asset URI: ${localUri}`);
 
       // Step 2: Upload to backend based on type
@@ -148,9 +185,22 @@ export default function PlaygroundScreen({ navigation }: any) {
 
     } catch (error: any) {
       console.error('[Playground] Upload error:', error);
+
+      // Provide detailed error message
+      let errorMessage = error.message || 'Failed to upload sample.';
+
+      // Check if it's a network error
+      if (error.code === 'NETWORK_ERROR' || error.message?.includes('Network')) {
+        errorMessage = 'Network error. Please check your connection and try again.';
+      }
+      // Check if it's an API error
+      else if (error.response) {
+        errorMessage = `API Error: ${error.response.status}\n${error.response.data?.message || 'Unknown server error'}`;
+      }
+
       Alert.alert(
         'Upload Failed',
-        error.message || 'Failed to upload sample. Please try again.'
+        errorMessage
       );
     } finally {
       setUploading(null);

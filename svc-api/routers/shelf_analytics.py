@@ -59,28 +59,33 @@ async def get_shelf_performance(
 
         # SQL query to aggregate shelf performance
         # This joins: detections -> planograms -> shelves -> sales_line_items
+        # Optimized with window functions instead of correlated subquery
         query = """
-        WITH latest_positions AS (
-            -- Get most recent position for each SKU in the store (SQLite compatible)
+        WITH ranked_detections AS (
+            -- Rank detections by detection_id to get most recent per SKU (PostgreSQL optimized)
             SELECT
                 d.sku_id,
                 d.slot_id,
                 sc.shelf_id,
                 sc.aisle,
-                sc.category
+                sc.category,
+                ROW_NUMBER() OVER (PARTITION BY d.sku_id ORDER BY d.detection_id DESC) as rn
             FROM detections d
             JOIN scans sc ON d.scan_id = sc.scan_id
             WHERE sc.store_id = :store_id
                 AND d.slot_id IS NOT NULL
                 AND sc.shelf_id IS NOT NULL
-                AND d.detection_id IN (
-                    SELECT MAX(d2.detection_id)
-                    FROM detections d2
-                    JOIN scans sc2 ON d2.scan_id = sc2.scan_id
-                    WHERE d2.sku_id = d.sku_id
-                        AND sc2.store_id = :store_id
-                    GROUP BY d2.sku_id
-                )
+        ),
+        latest_positions AS (
+            -- Get only the most recent position for each SKU
+            SELECT
+                sku_id,
+                slot_id,
+                shelf_id,
+                aisle,
+                category
+            FROM ranked_detections
+            WHERE rn = 1
         ),
         shelf_info AS (
             -- Get shelf metadata
@@ -151,18 +156,17 @@ async def get_shelf_performance(
 
         # Execute query using custom Database class
         # Replace named parameters with %s in order of appearance
-        # Parameters in query: :store_id, :store_id, :start_date, :end_date, :store_id, :prev_start_date, :prev_end_date, :store_id
+        # Parameters in query: :store_id (ranked_detections), :start_date, :end_date, :store_id (current_sales), :prev_start_date, :prev_end_date, :store_id (previous_sales)
         query_with_placeholders = query.replace(":store_id", "%s").replace(":start_date", "%s").replace(":end_date", "%s").replace(":prev_start_date", "%s").replace(":prev_end_date", "%s")
 
         rows = db.execute_query(query_with_placeholders, (
-            store_id,       # 1st %s - latest_positions WHERE
-            store_id,       # 2nd %s - subquery WHERE
-            start_date,     # 3rd %s - current_sales BETWEEN start
-            end_date,       # 4th %s - current_sales BETWEEN end
-            store_id,       # 5th %s - current_sales WHERE
-            prev_start_dt.strftime("%Y-%m-%d"),  # 6th %s - previous_sales BETWEEN start
-            prev_end_dt.strftime("%Y-%m-%d"),    # 7th %s - previous_sales BETWEEN end
-            store_id        # 8th %s - previous_sales WHERE
+            store_id,       # 1st %s - ranked_detections WHERE
+            start_date,     # 2nd %s - current_sales BETWEEN start
+            end_date,       # 3rd %s - current_sales BETWEEN end
+            store_id,       # 4th %s - current_sales WHERE
+            prev_start_dt.strftime("%Y-%m-%d"),  # 5th %s - previous_sales BETWEEN start
+            prev_end_dt.strftime("%Y-%m-%d"),    # 6th %s - previous_sales BETWEEN end
+            store_id        # 7th %s - previous_sales WHERE
         ))
 
         # Process results and aggregate by aisle, shelf, and position

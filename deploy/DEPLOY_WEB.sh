@@ -29,7 +29,7 @@ gcloud run deploy $SERVICE_NAME \
     --cpu=1 \
     --timeout=60 \
     --max-instances=10 \
-    --min-instances=0 \
+    --min-instances=1 \
     --project=$PROJECT_ID
 
 # Get service URL

@@ -89,3 +89,62 @@ def delete_from_gcs(blob_name: str) -> bool:
     except Exception as e:
         print(f"❌ GCS deletion failed: {e}")
         return False
+
+
+def get_signed_url(blob_name: str, expiration_minutes: int = 60) -> Optional[str]:
+    """
+    Generate a signed URL for accessing a private blob in GCS
+
+    Args:
+        blob_name: Name of the blob (e.g., 'scans/image.jpg')
+        expiration_minutes: How long the signed URL should be valid (default: 60 minutes)
+
+    Returns:
+        Signed URL string, or None if generation fails
+    """
+    if not USE_CLOUD_STORAGE or bucket is None:
+        return None
+
+    try:
+        from datetime import timedelta
+
+        blob = bucket.blob(blob_name)
+
+        # Generate signed URL valid for specified duration
+        signed_url = blob.generate_signed_url(
+            version="v4",
+            expiration=timedelta(minutes=expiration_minutes),
+            method="GET"
+        )
+
+        return signed_url
+    except Exception as e:
+        print(f"❌ Failed to generate signed URL for {blob_name}: {e}")
+        return None
+
+
+def convert_local_path_to_signed_url(image_url: str) -> str:
+    """
+    Convert a local image path to a signed Cloud Storage URL
+
+    Args:
+        image_url: Local path like '/images/filename.jpg' or full GCS URL
+
+    Returns:
+        Signed URL if path is local, otherwise returns original URL
+    """
+    if not image_url:
+        return image_url
+
+    # If already a full URL, return as-is
+    if image_url.startswith('http'):
+        return image_url
+
+    # Extract filename from local path
+    if image_url.startswith('/images/'):
+        filename = image_url.replace('/images/', '')
+        # Generate signed URL for the blob
+        signed_url = get_signed_url(filename)
+        return signed_url if signed_url else image_url
+
+    return image_url

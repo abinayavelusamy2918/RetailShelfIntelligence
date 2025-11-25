@@ -15,7 +15,7 @@ import os
 SQLITE_DB = "metadata.db"
 CLOUD_SQL_INSTANCE = "jovial-evening-479108-e1:asia-southeast1:retailshelf-db"
 CLOUD_SQL_USER = "postgres"
-CLOUD_SQL_PASSWORD = "RetailShelf2024!"
+CLOUD_SQL_PASSWORD = "RetailShelf2024"
 CLOUD_SQL_DATABASE = "retailshelf"
 
 # Tables to migrate (in order due to foreign keys)

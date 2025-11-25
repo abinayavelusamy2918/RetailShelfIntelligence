@@ -14,6 +14,27 @@ from database import Database, get_db
 router = APIRouter(prefix="/brand", tags=["Brand Analytics"])
 
 
+# Chatbot models - reuse from chatbot router
+class ChatMessage(BaseModel):
+    """Single chat message"""
+    role: str  # "user" or "assistant"
+    content: str
+
+
+class ChatRequest(BaseModel):
+    """Request to send a message to chatbot"""
+    message: str
+    conversation_history: Optional[List[ChatMessage]] = []
+
+
+class ChatResponse(BaseModel):
+    """Response from chatbot"""
+    response: str
+    data: Optional[Any] = None
+    function_called: Optional[Any] = None
+    suggestions: List[str] = []
+
+
 def row_to_dict(cursor, row):
     """Convert pg8000 tuple result to dict using cursor.description"""
     if row is None:
@@ -127,8 +148,7 @@ async def get_brand_dashboard(
                 SUM(CASE WHEN a.status = 'DONE' THEN 1 ELSE 0 END) as completed_restock_actions
             FROM actions a
             INNER JOIN scans s ON a.scan_id = s.scan_id
-            INNER JOIN detections d ON a.scan_id = d.scan_id AND a.sku_id = d.sku_id
-            INNER JOIN products p ON d.sku_id = p.sku_id
+            INNER JOIN products p ON a.sku_id = p.sku_id
             WHERE a.action_type = 'RESTOCK'
               AND p.brand = %s
               AND date(s.timestamp) >= %s
@@ -157,8 +177,7 @@ async def get_brand_dashboard(
                 SUM(CASE WHEN a.status = 'DONE' THEN 1 ELSE 0 END) as completed_planogram_actions
             FROM actions a
             INNER JOIN scans s ON a.scan_id = s.scan_id
-            INNER JOIN detections d ON a.scan_id = d.scan_id AND a.sku_id = d.sku_id
-            INNER JOIN products p ON d.sku_id = p.sku_id
+            INNER JOIN products p ON a.sku_id = p.sku_id
             WHERE a.action_type IN ('MOVE', 'REPOSITION', 'REMOVE_OR_RELOCATE', 'ADD_FACINGS')
               AND p.brand = %s
               AND date(s.timestamp) >= %s
@@ -733,6 +752,345 @@ async def get_brand_sku_performance(
         conn.close()
 
 
+@router.get("/{brand_id}/store-rankings")
+async def get_brand_store_rankings(
+    brand_id: str,
+    days: int = Query(7, description="Number of days to analyze"),
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """
+    Get top and bottom performing stores for the brand.
+
+    Returns top 5 and bottom 5 stores ranked by:
+    - Revenue (last N days)
+    - Compliance score
+    - OOS rate
+    """
+    verify_brand_access(brand_id, current_user)
+
+    db = get_db()
+    conn = db.connect()
+    cursor = conn.cursor()
+
+    try:
+        cursor.execute(
+            """
+            SELECT * FROM brand_metadata WHERE brand_id = %s OR brand_name = %s
+            """,
+            (brand_id, brand_id),
+        )
+        brand_info = row_to_dict(cursor, cursor.fetchone())
+
+        if not brand_info:
+            raise HTTPException(status_code=404, detail=f"Brand {brand_id} not found")
+
+        actual_brand_id = brand_info["brand_id"]
+        from_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+
+        # Get all stores with brand data
+        cursor.execute(
+            """
+            SELECT DISTINCT store_id
+            FROM v_brand_store_ranking
+            WHERE brand_id = %s
+            """,
+            (actual_brand_id,),
+        )
+        store_ids = [row["store_id"] for row in rows_to_dicts(cursor, cursor.fetchall())]
+
+        if not store_ids:
+            return {
+                "brand_id": actual_brand_id,
+                "brand_name": brand_info["brand_name"],
+                "days": days,
+                "top_by_revenue": [],
+                "bottom_by_revenue": [],
+                "top_by_compliance": [],
+                "bottom_by_compliance": [],
+                "top_by_oos": [],
+                "bottom_by_oos": []
+            }
+
+        # Get revenue, compliance, and OOS for each store
+        stores_data = []
+        for store_id in store_ids:
+            # Get store name
+            cursor.execute("SELECT store_name FROM stores WHERE store_id = %s", (store_id,))
+            store_row = row_to_dict(cursor, cursor.fetchone())
+            store_name = store_row["store_name"] if store_row else store_id
+
+            # Get revenue
+            cursor.execute(
+                """
+                SELECT SUM(revenue) as revenue
+                FROM v_brand_sales
+                WHERE brand_id = %s AND store_id = %s AND sales_date >= %s
+                """,
+                (actual_brand_id, store_id, from_date),
+            )
+            revenue_row = row_to_dict(cursor, cursor.fetchone())
+            revenue = float(revenue_row["revenue"]) if revenue_row and revenue_row["revenue"] else 0.0
+
+            # Get compliance score
+            cursor.execute(
+                """
+                SELECT AVG(compliance_score_pct) as compliance
+                FROM v_brand_compliance
+                WHERE brand_id = %s AND store_id = %s AND scan_date >= %s
+                """,
+                (actual_brand_id, store_id, from_date),
+            )
+            compliance_row = row_to_dict(cursor, cursor.fetchone())
+            compliance = float(compliance_row["compliance"]) if compliance_row and compliance_row["compliance"] else 0.0
+
+            # Calculate OOS rate
+            cursor.execute("SELECT sku_id FROM products WHERE brand = %s", (brand_id,))
+            brand_skus = [row["sku_id"] for row in rows_to_dicts(cursor, cursor.fetchall())]
+
+            oos_rate = 0.0
+            if brand_skus:
+                oos_rates = []
+                for sku_id in brand_skus:
+                    cursor.execute(
+                        """
+                        SELECT
+                            COUNT(DISTINCT s.scan_id) as total_scans,
+                            COUNT(DISTINCT CASE WHEN d.detection_id IS NULL THEN s.scan_id END) as oos_scans
+                        FROM scans s
+                        LEFT JOIN detections d ON s.scan_id = d.scan_id AND d.sku_id = %s
+                        WHERE s.store_id = %s AND date(s.timestamp) >= %s
+                        """,
+                        (sku_id, store_id, from_date),
+                    )
+                    oos_data = row_to_dict(cursor, cursor.fetchone())
+                    total_scans = oos_data["total_scans"] if oos_data else 0
+                    oos_scans = oos_data["oos_scans"] if oos_data else 0
+                    if total_scans > 0:
+                        oos_rates.append((oos_scans / total_scans) * 100)
+
+                oos_rate = round(sum(oos_rates) / len(oos_rates), 2) if oos_rates else 0.0
+
+            stores_data.append({
+                "store_id": store_id,
+                "store_name": store_name,
+                "revenue": revenue,
+                "compliance_score": compliance,
+                "oos_rate": oos_rate
+            })
+
+        # Sort and get top/bottom 5 for each metric
+        limit = min(5, len(stores_data))
+
+        # By revenue
+        by_revenue = sorted(stores_data, key=lambda x: x["revenue"], reverse=True)
+        top_by_revenue = by_revenue[:limit]
+        bottom_by_revenue = by_revenue[-limit:][::-1] if len(stores_data) > 1 else []
+
+        # By compliance
+        by_compliance = sorted(stores_data, key=lambda x: x["compliance_score"], reverse=True)
+        top_by_compliance = by_compliance[:limit]
+        bottom_by_compliance = by_compliance[-limit:][::-1] if len(stores_data) > 1 else []
+
+        # By OOS rate (lower is better, so reverse the logic)
+        by_oos = sorted(stores_data, key=lambda x: x["oos_rate"])
+        top_by_oos = by_oos[:limit]  # Lowest OOS = best
+        bottom_by_oos = by_oos[-limit:][::-1] if len(stores_data) > 1 else []  # Highest OOS = worst
+
+        return {
+            "brand_id": actual_brand_id,
+            "brand_name": brand_info["brand_name"],
+            "days": days,
+            "top_by_revenue": top_by_revenue,
+            "bottom_by_revenue": bottom_by_revenue,
+            "top_by_compliance": top_by_compliance,
+            "bottom_by_compliance": bottom_by_compliance,
+            "top_by_oos": top_by_oos,
+            "bottom_by_oos": bottom_by_oos
+        }
+
+    finally:
+        conn.close()
+
+
+@router.get("/{brand_id}/oos-impact")
+async def get_brand_oos_impact(
+    brand_id: str,
+    days: int = Query(7, description="Number of days to analyze"),
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """
+    Get out-of-stock impact analysis showing revenue loss.
+
+    Calculates estimated revenue loss due to OOS based on:
+    - Number of OOS instances
+    - Average product price
+    - Historical sales velocity
+    """
+    verify_brand_access(brand_id, current_user)
+
+    db = get_db()
+    conn = db.connect()
+    cursor = conn.cursor()
+
+    try:
+        cursor.execute(
+            """
+            SELECT * FROM brand_metadata WHERE brand_id = %s OR brand_name = %s
+            """,
+            (brand_id, brand_id),
+        )
+        brand_info = row_to_dict(cursor, cursor.fetchone())
+
+        if not brand_info:
+            raise HTTPException(status_code=404, detail=f"Brand {brand_id} not found")
+
+        actual_brand_id = brand_info["brand_id"]
+        from_date = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
+
+        # Get brand products
+        cursor.execute("SELECT sku_id, product_name, price FROM products WHERE brand = %s", (brand_id,))
+        brand_products = rows_to_dicts(cursor, cursor.fetchall())
+
+        total_oos_count = 0
+        total_estimated_loss = 0.0
+        sku_oos_details = []
+
+        for product in brand_products:
+            sku_id = product["sku_id"]
+            price = float(product["price"]) if product["price"] else 0.0
+
+            # Count OOS instances (scans where product was not detected)
+            cursor.execute(
+                """
+                SELECT
+                    COUNT(DISTINCT s.scan_id) as total_scans,
+                    COUNT(DISTINCT CASE WHEN d.detection_id IS NULL THEN s.scan_id END) as oos_scans
+                FROM scans s
+                LEFT JOIN detections d ON s.scan_id = d.scan_id AND d.sku_id = %s
+                WHERE date(s.timestamp) >= %s
+                """,
+                (sku_id, from_date),
+            )
+            oos_data = row_to_dict(cursor, cursor.fetchone())
+            total_scans = oos_data["total_scans"] if oos_data else 0
+            oos_scans = oos_data["oos_scans"] if oos_data else 0
+
+            if oos_scans > 0:
+                # Estimate lost sales: assume 1 lost sale per OOS scan
+                # (conservative estimate, actual loss could be higher)
+                estimated_loss = oos_scans * price
+                total_oos_count += oos_scans
+                total_estimated_loss += estimated_loss
+
+                sku_oos_details.append({
+                    "sku_id": sku_id,
+                    "product_name": product["product_name"],
+                    "price": price,
+                    "oos_instances": oos_scans,
+                    "estimated_revenue_loss": round(estimated_loss, 2),
+                    "oos_rate_pct": round((oos_scans / total_scans * 100) if total_scans > 0 else 0, 2)
+                })
+
+        # Sort by estimated loss descending
+        sku_oos_details.sort(key=lambda x: x["estimated_revenue_loss"], reverse=True)
+
+        return {
+            "brand_id": actual_brand_id,
+            "brand_name": brand_info["brand_name"],
+            "days": days,
+            "total_oos_instances": total_oos_count,
+            "total_estimated_revenue_loss": round(total_estimated_loss, 2),
+            "sku_details": sku_oos_details
+        }
+
+    finally:
+        conn.close()
+
+
+@router.get("/{brand_id}/compliance-breakdown")
+async def get_brand_compliance_breakdown(
+    brand_id: str,
+    current_user: CurrentUser = Depends(get_current_user),
+):
+    """
+    Get detailed compliance breakdown by violation type.
+
+    Returns:
+    - Count of violations by type
+    - Percentage distribution
+    - Most common compliance issues
+    """
+    verify_brand_access(brand_id, current_user)
+
+    db = get_db()
+    conn = db.connect()
+    cursor = conn.cursor()
+
+    try:
+        cursor.execute(
+            """
+            SELECT * FROM brand_metadata WHERE brand_id = %s OR brand_name = %s
+            """,
+            (brand_id, brand_id),
+        )
+        brand_info = row_to_dict(cursor, cursor.fetchone())
+
+        if not brand_info:
+            raise HTTPException(status_code=404, detail=f"Brand {brand_id} not found")
+
+        actual_brand_id = brand_info["brand_id"]
+
+        # Get violation counts by type for brand products
+        cursor.execute(
+            """
+            SELECT
+                v.violation_type,
+                COUNT(*) as violation_count,
+                COUNT(DISTINCT v.store_id) as affected_stores
+            FROM violations v
+            INNER JOIN products p ON v.sku_id = p.sku_id
+            WHERE p.brand = %s
+            GROUP BY v.violation_type
+            ORDER BY violation_count DESC
+            """,
+            (brand_id,),
+        )
+        violations = rows_to_dicts(cursor, cursor.fetchall())
+
+        # Calculate total violations
+        total_violations = sum(v["violation_count"] for v in violations)
+
+        # Add percentage to each violation type
+        for violation in violations:
+            violation["percentage"] = round(
+                (violation["violation_count"] / total_violations * 100) if total_violations > 0 else 0,
+                2
+            )
+
+        # Get overall compliance score
+        cursor.execute(
+            """
+            SELECT AVG(compliance_score_pct) as avg_compliance
+            FROM v_brand_compliance
+            WHERE brand_id = %s
+            """,
+            (actual_brand_id,),
+        )
+        compliance_data = row_to_dict(cursor, cursor.fetchone())
+        overall_compliance = float(compliance_data["avg_compliance"]) if compliance_data and compliance_data["avg_compliance"] else 0.0
+
+        return {
+            "brand_id": actual_brand_id,
+            "brand_name": brand_info["brand_name"],
+            "overall_compliance_score": round(overall_compliance, 2),
+            "total_violations": total_violations,
+            "violations_by_type": violations
+        }
+
+    finally:
+        conn.close()
+
+
 @router.get("/{brand_id}/ai-insights")
 async def get_brand_ai_insights(
     brand_id: str,
@@ -1156,4 +1514,79 @@ async def get_brand_shelf_analytics(
         raise HTTPException(
             status_code=500,
             detail=f"Failed to fetch shelf analytics: {str(e)}"
+        )
+
+
+@router.post("/{brand_id}/chat", response_model=ChatResponse)
+async def brand_chat(
+    brand_id: str,
+    request: ChatRequest,
+    req: Request,
+    current_user=Depends(get_current_user)
+):
+    """
+    Chat with AI assistant about brand analytics.
+
+    The chatbot can answer questions about brand-specific:
+    - Share of shelf and competitive positioning
+    - Compliance scores (overall, restock, planogram)
+    - Store performance and comparisons
+    - OOS rates and revenue impact
+    - SKU-level performance metrics
+
+    **Example queries:**
+    - "What is my brand's share of shelf?"
+    - "Show me stores with compliance issues"
+    - "How much revenue am I losing to OOS?"
+    - "Which SKUs need attention?"
+    - "Compare my top and bottom stores"
+    """
+
+    try:
+        # Verify brand access
+        verify_brand_access(brand_id, current_user)
+
+        # Get access token from request header
+        auth_header = req.headers.get("Authorization", "")
+        if not auth_header.startswith("Bearer "):
+            print(f"[BRAND CHATBOT ERROR] Missing or invalid authorization header")
+            raise HTTPException(status_code=401, detail="Missing or invalid authorization header")
+
+        access_token = auth_header.replace("Bearer ", "")
+
+        print(f"[BRAND CHATBOT] Request for brand '{brand_id}' from user: {current_user.email} ({current_user.role})")
+        print(f"[BRAND CHATBOT] Message: {request.message[:100]}...")
+
+        # Initialize brand chatbot service
+        from services.chatbot.brand_chatbot import BrandChatbotService
+        chatbot = BrandChatbotService(current_user, access_token, brand_id)
+
+        # Convert Pydantic models to dicts for the service
+        history = [{"role": msg.role, "content": msg.content} for msg in request.conversation_history]
+
+        # Process the message
+        response = await chatbot.process_message(
+            message=request.message,
+            conversation_history=history
+        )
+
+        return ChatResponse(**response)
+
+    except ValueError as e:
+        # OpenAI API key not configured
+        print(f"[BRAND CHATBOT ERROR] Service not available: {str(e)}")
+        raise HTTPException(
+            status_code=503,
+            detail=f"Chatbot service not available: {str(e)}"
+        )
+    except HTTPException:
+        # Re-raise HTTP exceptions (like 401)
+        raise
+    except Exception as e:
+        print(f"[BRAND CHATBOT ERROR] Unexpected error: {str(e)}")
+        import traceback
+        traceback.print_exc()
+        raise HTTPException(
+            status_code=500,
+            detail=f"An error occurred while processing your request: {str(e)}"
         )

@@ -137,7 +137,7 @@ async def execute_function(
         Data from the analytics endpoint
     """
 
-    base_url = "http://localhost:8000"  # Internal API base URL
+    base_url = os.getenv("API_BASE_URL", "http://localhost:8000")  # Internal API base URL
     headers = {"Authorization": f"Bearer {access_token}"}
 
     try:

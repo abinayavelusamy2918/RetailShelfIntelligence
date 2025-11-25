@@ -108,9 +108,17 @@ function HistoryScreen() {
 
       const response = await ApiService.getScans(params);
 
+      console.log('[HISTORY] API Response:', JSON.stringify(response, null, 2));
+
       const scans = response.scans || [];
       console.log('[HISTORY] Loaded database scans:', scans.length);
-      console.log('[HISTORY] First scan:', scans[0]);
+
+      if (scans.length > 0) {
+        console.log('[HISTORY] First scan full data:', JSON.stringify(scans[0], null, 2));
+        console.log('[HISTORY] First scan image_url:', scans[0].image_url);
+        console.log('[HISTORY] First scan thumbnail_url:', scans[0].thumbnail_url);
+      }
+
       setDatabaseScans(scans);
     } catch (error: any) {
       console.error('[HISTORY] Failed to load database scans:', error);
@@ -410,7 +418,20 @@ function HistoryScreen() {
           <View style={styles.contentRow}>
             {item.thumbnail_url && (
               <TouchableOpacity onPress={() => setExpandedImage(getAbsoluteImageUrl(item.image_url || item.thumbnail_url))}>
-                <Image source={{ uri: getAbsoluteImageUrl(item.thumbnail_url) }} style={styles.thumbnail} resizeMode="cover" />
+                {(() => {
+                  const absoluteUrl = getAbsoluteImageUrl(item.thumbnail_url);
+                  console.log(`[HISTORY] Rendering image - Thumbnail URL: ${item.thumbnail_url}`);
+                  console.log(`[HISTORY] Absolute URL passed to Image: ${absoluteUrl}`);
+                  return (
+                    <Image
+                      source={{ uri: absoluteUrl }}
+                      style={styles.thumbnail}
+                      resizeMode="cover"
+                      onError={(error) => console.error(`[HISTORY] Image load error:`, error.nativeEvent)}
+                      onLoad={() => console.log(`[HISTORY] Image loaded successfully: ${absoluteUrl}`)}
+                    />
+                  );
+                })()}
               </TouchableOpacity>
             )}
             <View style={styles.infoColumn}>

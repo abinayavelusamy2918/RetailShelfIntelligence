@@ -15,7 +15,7 @@ PG_HOST = os.getenv("PG_HOST", "34.126.156.254")
 PG_PORT = os.getenv("PG_PORT", "5432")
 PG_DB = os.getenv("PG_DB", "retailshelf")
 PG_USER = os.getenv("PG_USER", "postgres")
-PG_PASSWORD = os.getenv("PG_PASSWORD", "RetailShelf2024!")
+PG_PASSWORD = os.getenv("PG_PASSWORD", "RetailShelf2024")
 
 # Table migration order (respecting foreign keys)
 TABLE_ORDER = [

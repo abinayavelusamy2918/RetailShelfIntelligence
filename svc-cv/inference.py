@@ -44,13 +44,18 @@ class InferenceEngine:
             self._load_ocr()
     
     def _fetch_product_catalog(self) -> List[Dict]:
-        """Fetch product catalog from svc-meta service"""
+        """Fetch product catalog from svc-api service"""
         try:
-            meta_url = self.config.get('product_catalog', {}).get('meta_service_url', 'http://localhost:8001')
-            url = f"{meta_url}/meta/products"
+            # Try environment variable first, then config, then default
+            import os
+            api_url = os.getenv('API_SERVICE_URL')
+            if not api_url:
+                api_url = self.config.get('product_catalog', {}).get('meta_service_url', 'http://localhost:8000')
+
+            url = f"{api_url}/meta/products"
 
             logger.info(f"Fetching product catalog from {url}")
-            response = requests.get(url, timeout=5)
+            response = requests.get(url, timeout=10)
             response.raise_for_status()
 
             products = response.json()

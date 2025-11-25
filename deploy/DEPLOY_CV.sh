@@ -38,12 +38,12 @@ gcloud run deploy $SERVICE_NAME \
     --region=$REGION \
     --allow-unauthenticated \
     --port=8080 \
-    --set-env-vars="DEBUG=false,OPENAI_API_KEY=$OPENAI_KEY" \
+    --set-env-vars="DEBUG=false,OPENAI_API_KEY=$OPENAI_KEY,API_SERVICE_URL=https://retailshelf-api-660611018126.asia-southeast1.run.app" \
     --memory=4Gi \
     --cpu=2 \
     --timeout=300 \
     --max-instances=5 \
-    --min-instances=0 \
+    --min-instances=1 \
     --project=$PROJECT_ID
 
 # Get the service URL

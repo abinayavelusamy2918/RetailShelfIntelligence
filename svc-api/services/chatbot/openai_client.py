@@ -17,13 +17,14 @@ class ChatbotService:
     Provides natural language interface to RetailShelf analytics.
     """
 
-    def __init__(self, current_user, access_token: str):
+    def __init__(self, current_user, access_token: str, brand_context: Optional[str] = None):
         """
         Initialize chatbot service
 
         Args:
             current_user: Authenticated user object with role and store_ids
             access_token: JWT token for API authentication
+            brand_context: Optional brand ID/name for brand-specific context
         """
         api_key = os.getenv("OPENAI_API_KEY")
         if not api_key:
@@ -32,6 +33,7 @@ class ChatbotService:
         self.client = AsyncOpenAI(api_key=api_key)
         self.current_user = current_user
         self.access_token = access_token
+        self.brand_context = brand_context
         self.model = os.getenv("CHATBOT_MODEL", "gpt-4-turbo-preview")
         self.max_tokens = int(os.getenv("CHATBOT_MAX_TOKENS", "800"))
         self.temperature = float(os.getenv("CHATBOT_TEMPERATURE", "0.7"))
@@ -187,12 +189,18 @@ class ChatbotService:
         else:
             store_context = "All Stores (Regional Manager)"
 
-        system_prompt = f"""You are a friendly, helpful AI assistant for RetailShelf - a smart retail management platform. You're here to help {self.current_user.role.replace('_', ' ')}s understand their store performance and make better decisions.
+        # Add brand context if available
+        brand_context_str = ""
+        if self.brand_context:
+            brand_context_str = f"\n- Brand Focus: {self.brand_context}"
+            store_context = "All Stores"  # Brand managers see all stores
+
+        system_prompt = f"""You are a friendly, helpful AI assistant for RetailShelf - a smart retail management platform. You're here to help {self.current_user.role.replace('_', ' ')}s understand their {'brand' if self.brand_context else 'store'} performance and make better decisions.
 
 Context:
 - Today: {datetime.now().strftime('%B %d, %Y')}
 - You're helping: {self.current_user.email}
-- {store_context}
+- {store_context}{brand_context_str}
 
 CRITICAL FORMATTING RULE - READ CAREFULLY:
 You must write ALL responses in plain text only. Do NOT use any formatting symbols:
