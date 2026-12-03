@@ -57,9 +57,10 @@ CREATE INDEX IF NOT EXISTS idx_shelves_category ON shelves(category);
 -- Commented out: shelf_id doesn't exist in new planograms schema (see migration 005)
 -- CREATE INDEX IF NOT EXISTS idx_planograms_shelf ON planograms(shelf_id);
 
-CREATE INDEX IF NOT EXISTS idx_spm_store_cat ON store_planogram_map(store_id, category);
-CREATE INDEX IF NOT EXISTS idx_spm_planogram ON store_planogram_map(planogram_id);
-CREATE INDEX IF NOT EXISTS idx_spm_dates ON store_planogram_map(effective_from, effective_to);
+-- Commented out: store_planogram_map doesn't exist yet (created in migration 005)
+-- CREATE INDEX IF NOT EXISTS idx_spm_store_cat ON store_planogram_map(store_id, category);
+-- CREATE INDEX IF NOT EXISTS idx_spm_planogram ON store_planogram_map(planogram_id);
+-- CREATE INDEX IF NOT EXISTS idx_spm_dates ON store_planogram_map(effective_from, effective_to);
 
 CREATE INDEX IF NOT EXISTS idx_pricing_sku ON pricing(sku_id);
 CREATE INDEX IF NOT EXISTS idx_pricing_dates ON pricing(effective_from, effective_to);
@@ -79,21 +80,23 @@ BEGIN
     UPDATE shelves SET updated_at = CURRENT_TIMESTAMP WHERE shelf_id = NEW.shelf_id;
 END;
 
-CREATE TRIGGER IF NOT EXISTS update_planograms_updated_at
-AFTER UPDATE ON planograms
-FOR EACH ROW
-BEGIN
-    UPDATE planograms SET updated_at = CURRENT_TIMESTAMP WHERE planogram_id = NEW.planogram_id;
-END;
+-- Commented out: planograms table doesn't exist yet (created in migration 005)
+-- CREATE TRIGGER IF NOT EXISTS update_planograms_updated_at
+-- AFTER UPDATE ON planograms
+-- FOR EACH ROW
+-- BEGIN
+--     UPDATE planograms SET updated_at = CURRENT_TIMESTAMP WHERE planogram_id = NEW.planogram_id;
+-- END;
 
-CREATE TRIGGER IF NOT EXISTS update_store_planogram_map_updated_at
-AFTER UPDATE ON store_planogram_map
-FOR EACH ROW
-BEGIN
-    UPDATE store_planogram_map
-    SET updated_at = CURRENT_TIMESTAMP
-    WHERE store_id = NEW.store_id AND category = NEW.category AND effective_from = NEW.effective_from;
-END;
+-- Commented out: store_planogram_map doesn't exist yet (created in migration 005)
+-- CREATE TRIGGER IF NOT EXISTS update_store_planogram_map_updated_at
+-- AFTER UPDATE ON store_planogram_map
+-- FOR EACH ROW
+-- BEGIN
+--     UPDATE store_planogram_map
+--     SET updated_at = CURRENT_TIMESTAMP
+--     WHERE store_id = NEW.store_id AND category = NEW.category AND effective_from = NEW.effective_from;
+-- END;
 
 CREATE TRIGGER IF NOT EXISTS update_pricing_updated_at
 AFTER UPDATE ON pricing
